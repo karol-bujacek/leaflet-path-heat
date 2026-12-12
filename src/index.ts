@@ -13,6 +13,7 @@ export type {
     SmoothStyleOptions,
     StyleOptionsMap
 } from './options.js';
+export type {HeatPath, PathLatLng} from './store.js';
 
 /** A heatmap layer drawn from paths. Placeholder: the implementation comes later. */
 export class PathHeatLayer extends Layer {
