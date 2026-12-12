@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>leaflet-path-heat demo</title>
+    <style>
+        :root {
+            --panel-bg: rgb(255 255 255 / 0.94);
+            --text: #222;
+            --muted: #666;
+            --line: #ddd;
+            --accent: #2563eb;
+        }
+        * { box-sizing: border-box; }
+        html, body { height: 100%; margin: 0; }
+        body {
+            font: 14px/1.4 system-ui, sans-serif;
+            color: var(--text);
+            background: #fff;
+        }
+        #map { position: absolute; inset: 0; }
+        #map.dim .leaflet-tile-pane { filter: grayscale(1) brightness(0.45); }
+
+        #panel {
+            position: absolute;
+            z-index: 1000;
+            top: 10px;
+            right: 10px;
+            bottom: 10px;
+            width: 360px;
+            max-width: calc(100% - 20px);
+            overflow-y: auto;
+            padding: 12px 14px;
+            border-radius: 8px;
+            background: var(--panel-bg);
+            box-shadow: 0 1px 6px rgb(0 0 0 / 0.3);
+        }
+        #panel.collapsed { bottom: auto; }
+        #panel.collapsed > :not(header) { display: none; }
+        header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+        h1 { margin: 0; font-size: 16px; }
+        h1 a { color: inherit; text-decoration: none; }
+        header button { font-size: 12px; }
+        .versions { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+        .versions a { color: var(--accent); }
+        .versions a[aria-current] { color: inherit; font-weight: 600; text-decoration: none; }
+        p.note { margin: 6px 0 0; color: var(--muted); font-size: 12px; }
+
+        fieldset { min-width: 0; margin: 12px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--line); }
+        legend { padding: 0 6px 0 0; font-weight: 600; }
+        .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
+        .row > label:first-child { flex: 0 0 92px; color: var(--muted); }
+        .row input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }
+        .row input[type="number"] { width: 72px; }
+        .row select { flex: 1; min-width: 0; }
+        .row output { flex: 0 0 34px; text-align: right; font-variant-numeric: tabular-nums; }
+        .row.check > label:first-child { flex: none; color: inherit; }
+        .hidden { display: none; }
+        .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
+
+        pre {
+            margin: 6px 0 0;
+            padding: 8px;
+            overflow-x: auto;
+            border-radius: 4px;
+            background: #f4f4f5;
+            font-size: 12px;
+        }
+
+        @media (max-width: 600px) {
+            #panel { top: auto; left: 10px; right: 10px; width: auto; max-height: 45%; }
+            #panel.collapsed { bottom: 10px; }
+        }
+    </style>
+</head>
+<body>
+<div id="map" class="dim"></div>
+
+<form id="panel" autocomplete="off">
+    <header>
+        <h1><a href="https://github.com/karol-bujacek/leaflet-path-heat">leaflet-path-heat</a></h1>
+        <button type="button" id="collapse" aria-expanded="true">Hide</button>
+    </header>
+    <p class="versions">Leaflet: <a id="v1" href="./">1.9</a> · <a id="v2" href="?leaflet=2">2.0</a></p>
+    <p class="note">The more tracks pass through a place, the more visible it is. The tracks are generated, not real
+        recordings.</p>
+
+    <fieldset>
+        <legend>Tracks</legend>
+        <div class="row">
+            <label for="count">Count</label>
+            <input type="range" id="count" min="50" max="3000" step="50" value="400">
+            <output for="count"></output>
+        </div>
+        <div class="row">
+            <label for="seed">Seed</label>
+            <input type="number" id="seed" min="1" step="1" value="1">
+        </div>
+        <div class="row check">
+            <label><input type="checkbox" id="weights"> Random weights (1–3)</label>
+        </div>
+        <div class="row check">
+            <label><input type="checkbox" id="raw"> Show tracks as lines</label>
+        </div>
+        <div class="buttons">
+            <button type="button" id="add">Add a track</button>
+            <button type="button" id="fit">Zoom to tracks</button>
+        </div>
+    </fieldset>
+
+    <fieldset>
+        <legend>Style</legend>
+        <div class="row">
+            <label for="style">style</label>
+            <select id="style">
+                <option value="smooth">smooth</option>
+                <option value="pixel">pixel</option>
+            </select>
+        </div>
+        <div class="row" data-style="smooth">
+            <label for="blur">blur</label>
+            <input type="range" id="blur" min="0" max="30" step="1" value="8">
+            <output for="blur"></output>
+        </div>
+        <div class="row" data-style="pixel">
+            <label for="cellSize">cellSize</label>
+            <input type="range" id="cellSize" min="2" max="32" step="1" value="8">
+            <output for="cellSize"></output>
+        </div>
+    </fieldset>
+
+    <fieldset>
+        <legend>Path</legend>
+        <div class="row">
+            <label for="width">width</label>
+            <input type="number" id="width" min="0" step="0.5" value="2">
+            <select id="widthUnit" aria-label="widthUnit">
+                <option value="px">px</option>
+                <option value="m">m</option>
+            </select>
+        </div>
+    </fieldset>
+
+    <fieldset>
+        <legend>Colors</legend>
+        <div class="row">
+            <label for="gradient">gradient</label>
+            <select id="gradient"></select>
+        </div>
+        <div class="row">
+            <label for="minOpacity">minOpacity</label>
+            <input type="range" id="minOpacity" min="0" max="1" step="0.05" value="0.05">
+            <output for="minOpacity"></output>
+        </div>
+        <div class="row">
+            <label for="max">max</label>
+            <select id="max">
+                <option value="auto">'auto'</option>
+                <option value="view">from: 'view'</option>
+                <option value="data">from: 'data'</option>
+                <option value="fixed">number</option>
+            </select>
+        </div>
+        <div class="row" data-max="view data">
+            <label for="percentile">percentile</label>
+            <input type="range" id="percentile" min="0.5" max="1" step="0.01" value="0.99">
+            <output for="percentile"></output>
+        </div>
+        <div class="row" data-max="fixed">
+            <label for="maxValue">max count</label>
+            <input type="number" id="maxValue" min="0.1" step="1" value="20">
+        </div>
+        <div class="row">
+            <label for="scale">scale</label>
+            <select id="scale">
+                <option value="linear">'linear'</option>
+                <option value="sqrt">'sqrt'</option>
+                <option value="log">'log'</option>
+                <option value="power">function: power</option>
+            </select>
+        </div>
+        <div class="row" data-scale="power">
+            <label for="exponent">exponent</label>
+            <input type="range" id="exponent" min="0.1" max="3" step="0.05" value="0.3">
+            <output for="exponent"></output>
+        </div>
+    </fieldset>
+
+    <fieldset>
+        <legend>Map</legend>
+        <div class="row check">
+            <label><input type="checkbox" id="dim" checked> Dim the base map</label>
+        </div>
+        <div class="row check">
+            <label><input type="checkbox" id="visible" checked> Show the heatmap</label>
+        </div>
+    </fieldset>
+
+    <fieldset>
+        <legend>Code</legend>
+        <pre><code id="code"></code></pre>
+    </fieldset>
+</form>
+
+<script>
+    // The same demo on Leaflet 1.9 (default) or 2.0 (?leaflet=2): Leaflet's global script, then the plugin's global
+    // build, which sets L.PathHeatLayer, then the demo.
+    (() => {
+        const v2 = new URLSearchParams(location.search).get('leaflet') === '2';
+        const leaflet = v2 ? {
+            base: 'https://unpkg.com/leaflet@2.0.0-beta.6/dist/',
+            script: 'leaflet-global.js',
+            scriptHash: 'sha256-dptkqQa8wLcbuIJF0NSi6hf3kp8/WMbPnEzgQAyzZqI=',
+            cssHash: 'sha256-WdbqLCPNz8wdI4pj0sgfro615mrVokisx2mybHOChVA='
+        } : {
+            base: 'https://unpkg.com/leaflet@1.9.4/dist/',
+            script: 'leaflet.js',
+            scriptHash: 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=',
+            cssHash: 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='
+        };
+        document.getElementById(v2 ? 'v2' : 'v1').setAttribute('aria-current', 'page');
+
+        const css = document.createElement('link');
+        Object.assign(css, {rel: 'stylesheet', href: leaflet.base + 'leaflet.css', integrity: leaflet.cssHash,
+            crossOrigin: ''});
+        document.head.append(css);
+
+        const load = (src, integrity) => new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            Object.assign(script, {src, onload: resolve, onerror: () => reject(new Error(`Can't load ${src}`))});
+            if (integrity) Object.assign(script, {integrity, crossOrigin: ''});
+            document.body.append(script);
+        });
+        load(leaflet.base + leaflet.script, leaflet.scriptHash)
+            .then(() => load('../dist/leaflet-path-heat-global.js'))
+            .then(() => import('./demo.js'));
+    })();
+</script>
+</body>
+</html>
