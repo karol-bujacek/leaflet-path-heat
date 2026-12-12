@@ -1,0 +1,325 @@
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import * as L from 'leaflet';
+import {PathHeatLayer} from '../src/index.js';
+import 'leaflet/dist/leaflet.css';
+
+// Leaflet 2.0 names the map class LeafletMap, 1.9 names it Map
+const LeafletMap: typeof L.LeafletMap = (L as {LeafletMap?: typeof L.LeafletMap}).LeafletMap ??
+    (L as unknown as {Map: typeof L.LeafletMap}).Map;
+// Leaflet 2.0 exports the CRSs, 1.9 has them in L.CRS
+const EPSG4326 = (L as unknown as {EPSG4326?: typeof L.CRS}).EPSG4326 ??
+    (L.CRS as unknown as {EPSG4326: typeof L.CRS}).EPSG4326;
+
+type LatLngTuple = [number, number];
+
+let container: HTMLDivElement;
+let map: L.LeafletMap;
+
+beforeEach(() => {
+    container = document.createElement('div');
+    container.style.cssText = 'width: 400px; height: 300px';
+    document.body.append(container);
+    map = new LeafletMap(container).setView([50, 30], 10);
+});
+
+afterEach(() => {
+    map.remove();
+    container.remove();
+    vi.restoreAllMocks();
+});
+
+const frame = () => new Promise(requestAnimationFrame);
+const once = (type: string) => new Promise((resolve) => {
+    map.once(type, resolve);
+});
+
+// the location at a container point of the map's current view
+function at(x: number, y: number): LatLngTuple {
+    const {lat, lng} = map.containerPointToLatLng([x, y]);
+    return [lat, lng];
+}
+
+// a horizontal path across the whole view at container row y
+const row = (y: number): LatLngTuple[] => [at(-50, y), at(450, y)];
+
+function getCanvas(): HTMLCanvasElement | null {
+    return map.getPane('overlayPane')!.querySelector('canvas.leaflet-path-heat-layer');
+}
+
+// alpha of a canvas pixel; the canvas covers the view, so its pixels are container points after each moveend
+function alpha(x: number, y: number): number {
+    return getCanvas()!.getContext('2d')!.getImageData(x, y, 1, 1).data[3];
+}
+
+// alpha down the column x, from row y0 to y1 (both included)
+function column(x: number, y0: number, y1: number): number[] {
+    const data = getCanvas()!.getContext('2d')!.getImageData(x, y0, 1, y1 - y0 + 1).data;
+    return Array.from({length: y1 - y0 + 1}, (_, i) => data[i * 4 + 3]);
+}
+
+// offset and scale of a transform set by DomUtil.setTransform / setPosition
+function parseTransform(transform: string): {x: number; y: number; scale: number} {
+    const match = /translate3d\((-?[\d.e]+)px,\s*(-?[\d.e]+)px,\s*0(?:px)?\)(?: scale\(([\d.e]+)\))?/
+        .exec(transform);
+    if (!match) throw new Error(`Unexpected transform: ${transform}`);
+    return {x: Number(match[1]), y: Number(match[2]), scale: match[3] ? Number(match[3]) : 1};
+}
+
+describe('adding and removing', () => {
+    it('adds one canvas to the overlay pane and removes it with the layer', () => {
+        const layer = new PathHeatLayer([row(150)]).addTo(map);
+        expect(map.getPane('overlayPane')!.querySelectorAll('canvas')).toHaveLength(1);
+        expect(alpha(200, 150)).toBeGreaterThan(0);
+
+        map.removeLayer(layer);
+        expect(getCanvas()).toBeNull();
+    });
+
+    it('draws nothing without paths', () => {
+        new PathHeatLayer().addTo(map);
+        expect(column(200, 0, 299).every(a => a === 0)).toBe(true);
+    });
+
+    it('draws data changed while off the map when added again, on the same canvas', () => {
+        const layer = new PathHeatLayer([row(100)]).addTo(map);
+        const canvas = getCanvas();
+        layer.remove();
+
+        const requestFrame = vi.spyOn(window, 'requestAnimationFrame');
+        layer.setLatLngs([row(200)]).setOptions({width: 4});
+        expect(requestFrame).not.toHaveBeenCalled();
+
+        layer.addTo(map);
+        expect(getCanvas()).toBe(canvas);
+        expect(alpha(200, 100)).toBe(0);
+        expect(alpha(200, 200)).toBeGreaterThan(0);
+    });
+
+    it('drops a pending redraw when removed', async () => {
+        const layer = new PathHeatLayer([row(100)]).addTo(map);
+        layer.setLatLngs([row(200)]);
+        layer.remove();
+        // the redraw would throw without a map
+        await frame();
+        await frame();
+
+        layer.addTo(map);
+        expect(alpha(200, 200)).toBeGreaterThan(0);
+    });
+
+    it('can be moved to another map, also one with a different CRS', () => {
+        const otherContainer = document.createElement('div');
+        otherContainer.style.cssText = 'width: 300px; height: 300px';
+        document.body.append(otherContainer);
+        const other = new LeafletMap(otherContainer, {crs: EPSG4326}).setView(map.getCenter(), 10);
+
+        try {
+            const path = row(50);
+            const layer = new PathHeatLayer([path]).addTo(map);
+            layer.remove();
+            layer.addTo(other);
+            expect(getCanvas()).toBeNull();
+
+            const canvas = other.getPane('overlayPane')!.querySelector('canvas')!;
+            expect([canvas.width, canvas.height]).toEqual([300, 300]);
+            const y = Math.round(other.latLngToContainerPoint(path[0]).y);
+            // the path is drawn where the other CRS puts it, not where the first map projected it
+            expect(Math.abs(y - 50)).toBeGreaterThan(20);
+            const column = canvas.getContext('2d')!.getImageData(150, 0, 1, 300).data;
+            expect(column[y * 4 + 3]).toBeGreaterThan(0);
+            expect(column[50 * 4 + 3]).toBe(0);
+        } finally {
+            other.remove();
+            otherContainer.remove();
+        }
+    });
+});
+
+describe('changing the paths', () => {
+    it('setLatLngs replaces the paths on the next frame', async () => {
+        const layer = new PathHeatLayer([row(100)]).addTo(map);
+        expect(layer.setLatLngs([row(200)])).toBe(layer);
+        expect(alpha(200, 100)).toBeGreaterThan(0);
+
+        await frame();
+        expect(alpha(200, 100)).toBe(0);
+        expect(alpha(200, 200)).toBeGreaterThan(0);
+        expect(layer.getBounds().contains(at(200, 200))).toBe(true);
+        expect(layer.getBounds().contains(at(200, 100))).toBe(false);
+    });
+
+    it('addLatLngs adds a path to the array the layer was given', async () => {
+        const paths = [row(100)];
+        const layer = new PathHeatLayer(paths).addTo(map);
+        const path = row(200);
+        expect(layer.addLatLngs(path)).toBe(layer);
+        expect(paths).toHaveLength(2);
+        expect(paths[1]).toBe(path);
+
+        await frame();
+        expect(alpha(200, 100)).toBeGreaterThan(0);
+        expect(alpha(200, 200)).toBeGreaterThan(0);
+    });
+
+    it('a path added twice counts twice', async () => {
+        const layer = new PathHeatLayer([row(100), row(200)], {max: 2}).addTo(map);
+        const before = alpha(200, 100);
+        expect(alpha(200, 200)).toBe(before);
+
+        layer.addLatLngs(row(100));
+        await frame();
+        expect(alpha(200, 100)).toBeGreaterThan(before);
+        expect(alpha(200, 200)).toBe(before);
+    });
+
+    it('batches changes before a frame into one redraw', async () => {
+        const layer = new PathHeatLayer().addTo(map);
+        const requestFrame = vi.spyOn(window, 'requestAnimationFrame');
+        layer.setLatLngs([row(100)]).addLatLngs(row(150)).setOptions({width: 3}).addLatLngs(row(200)).redraw();
+        expect(requestFrame).toHaveBeenCalledTimes(1);
+
+        await frame();
+        for (const y of [100, 150, 200]) expect(alpha(200, y)).toBeGreaterThan(0);
+    });
+
+    it('redraw picks up paths changed in place', async () => {
+        const path = row(100);
+        const layer = new PathHeatLayer([path]).addTo(map);
+        path.splice(0, path.length, ...row(200));
+        layer.redraw();
+
+        await frame();
+        expect(alpha(200, 100)).toBe(0);
+        expect(alpha(200, 200)).toBeGreaterThan(0);
+    });
+});
+
+describe('setOptions', () => {
+    // rows touched around a path at row 150, and their distinct alpha values
+    function profile() {
+        const touched = column(200, 100, 200).filter(a => a > 0);
+        return {rows: touched.length, levels: new Set(touched).size};
+    }
+
+    it('switches between the smooth and pixel styles', async () => {
+        const layer = new PathHeatLayer([row(150)]).addTo(map);
+        const smooth = profile();
+        // the blur fades the line out over several rows
+        expect(smooth.levels).toBeGreaterThan(2);
+
+        expect(layer.setOptions({style: 'pixel', styleOptions: {cellSize: 10}})).toBe(layer);
+        expect(layer.options).toMatchObject({style: 'pixel', styleOptions: {cellSize: 10}});
+        await frame();
+        // whole cells of a single color
+        const pixel = profile();
+        expect(pixel.levels).toBe(1);
+        expect(pixel.rows % 10).toBe(0);
+
+        layer.setOptions({style: 'smooth'});
+        // a new style starts from its defaults
+        expect(layer.options.styleOptions).toEqual({blur: 8});
+        await frame();
+        expect(profile()).toEqual(smooth);
+    });
+
+    it('merges styleOptions into the current style', async () => {
+        const layer = new PathHeatLayer([row(150)], {style: 'smooth', styleOptions: {blur: 8}}).addTo(map);
+        const wide = profile().rows;
+
+        layer.setOptions({styleOptions: {blur: 2}});
+        expect(layer.options).toMatchObject({style: 'smooth', styleOptions: {blur: 2}});
+        await frame();
+        expect(profile().rows).toBeLessThan(wide);
+    });
+
+    it('changes the colors with the gradient', async () => {
+        const layer = new PathHeatLayer([row(150)], {style: 'pixel', minOpacity: 1}).addTo(map);
+        const pixel = () => [...getCanvas()!.getContext('2d')!.getImageData(200, 150, 1, 1).data];
+
+        layer.setOptions({gradient: {0: 'rgb(255, 0, 0)', 1: 'rgb(255, 0, 0)'}});
+        await frame();
+        expect(pixel()).toEqual([255, 0, 0, 255]);
+
+        layer.setOptions({gradient: {0: 'rgb(0, 0, 255)', 1: 'rgb(0, 0, 255)'}});
+        await frame();
+        expect(pixel()).toEqual([0, 0, 255, 255]);
+    });
+
+    it('throws on an invalid option and keeps drawing as before', async () => {
+        const layer = new PathHeatLayer([row(150)], {style: 'pixel'}).addTo(map);
+        const before = column(200, 100, 200);
+        const options = {...layer.options};
+
+        expect(() => layer.setOptions({width: 4, style: 'smooth', styleOptions: {blur: -1}})).toThrow();
+        expect(layer.options).toEqual(options);
+        layer.redraw();
+        await frame();
+        expect(column(200, 100, 200)).toEqual(before);
+    });
+});
+
+describe('moving the map', () => {
+    it('redraws after a pan, also the paths that come into view', async () => {
+        new PathHeatLayer([row(100), row(350)]).addTo(map);
+        expect(alpha(200, 100)).toBeGreaterThan(0);
+
+        const done = once('moveend');
+        map.panBy([0, 100], {animate: false});
+        await done;
+        expect(alpha(200, 100)).toBe(0);
+        expect(alpha(200, 0)).toBeGreaterThan(0);
+        // the path below the view moved in
+        expect(alpha(200, 250)).toBeGreaterThan(0);
+    });
+
+    it('redraws after a zoom without animation', async () => {
+        new PathHeatLayer([row(100)]).addTo(map);
+        const done = once('moveend');
+        map.setZoom(11, {animate: false});
+        await done;
+        // zoomed in around row 150
+        expect(alpha(200, 100)).toBe(0);
+        expect(alpha(200, 50)).toBeGreaterThan(0);
+    });
+
+    it('keeps meter widths in meters when zooming', async () => {
+        new PathHeatLayer([row(150)], {width: 200, widthUnit: 'm', style: 'pixel', styleOptions: {cellSize: 1}})
+            .addTo(map);
+        const rows = () => column(200, 0, 299).filter(a => a > 0).length;
+        const before = rows();
+
+        const done = once('moveend');
+        map.setZoom(11, {animate: false});
+        await done;
+        expect(Math.abs(rows() - 2 * before)).toBeLessThanOrEqual(2);
+    });
+
+    it('scales the canvas during a zoom animation to where the paths will be', async () => {
+        new PathHeatLayer([row(100)]).addTo(map);
+        const canvas = getCanvas()!;
+        const target = at(200, 100);
+
+        let during: ReturnType<typeof parseTransform> | undefined;
+        map.once('zoomanim', () => {
+            during = parseTransform(canvas.style.transform);
+        });
+        const done = once('moveend');
+        map.setZoom(11);
+        await done;
+
+        // the animation ran, and moved the drawn point (200, 100) to where the path is at the new zoom
+        expect(during).toBeDefined();
+        expect(during!.scale).toBe(2);
+        const end = map.latLngToLayerPoint(target);
+        expect(during!.x + 200 * during!.scale).toBeCloseTo(end.x, 0);
+        expect(during!.y + 100 * during!.scale).toBeCloseTo(end.y, 0);
+
+        // and the canvas is drawn again at the new zoom, unscaled
+        const after = parseTransform(canvas.style.transform);
+        expect(after.scale).toBe(1);
+        const corner = map.containerPointToLayerPoint([0, 0]);
+        expect([after.x, after.y]).toEqual([corner.x, corner.y]);
+        expect(alpha(200, 100)).toBe(0);
+        expect(alpha(200, 50)).toBeGreaterThan(0);
+    });
+});
