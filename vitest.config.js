@@ -8,6 +8,7 @@ const leaflet1 = fileURLToPath(new URL('node_modules/leaflet-v1/dist/', import.m
 export default defineConfig({
     test: {
         include: ['test/**/*.test.ts'],
+        globalSetup: ['test/global-build.setup.js'],
         browser: {
             enabled: true,
             // in CI, use the Chrome that GitHub runners come with instead of downloading Playwright's build

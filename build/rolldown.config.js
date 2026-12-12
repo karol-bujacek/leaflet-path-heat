@@ -7,16 +7,36 @@ const banner = `/* @preserve
  * (c) 2026 Volodymyr Agafonkin (inherited from Leaflet.heat, https://github.com/Leaflet/Leaflet.heat)
  */`;
 
-export default defineConfig({
-    input: './src/index.ts',
-    external: ['leaflet'],
-    // keep the minifier from emitting syntax newer than what the sources may use
-    transform: {target: 'es2022'},
-    output: {
-        file: './dist/leaflet-path-heat.js',
-        postBanner: banner,
-        minify: true,
-        comments: false,
-        sourcemap: true
+/** @type {import('rolldown').OutputOptions} */
+const commonOptions = {
+    postBanner: banner,
+    minify: true,
+    comments: false,
+    sourcemap: true
+};
+
+// keep the minifier from emitting syntax newer than what the sources may use
+const transform = {target: 'es2022'};
+
+export default defineConfig([
+    {
+        input: './src/index.ts',
+        external: ['leaflet'],
+        transform,
+        output: {
+            ...commonOptions,
+            file: './dist/leaflet-path-heat.js'
+        }
+    },
+    {
+        input: './build/global.js',
+        external: ['leaflet'],
+        transform,
+        output: {
+            ...commonOptions,
+            file: './dist/leaflet-path-heat-global.js',
+            format: 'iife',
+            globals: {leaflet: 'L'}
+        }
     }
-});
+]);
