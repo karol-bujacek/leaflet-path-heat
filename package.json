@@ -1,0 +1,67 @@
+{
+  "name": "leaflet-path-heat",
+  "version": "0.0.0",
+  "description": "A Leaflet layer that draws a heatmap from paths: the more paths pass through a place, the more visible it is.",
+  "keywords": [
+    "heatmap",
+    "paths",
+    "tracks",
+    "gpx",
+    "canvas",
+    "visualization",
+    "gis",
+    "leaflet",
+    "plugin"
+  ],
+  "author": {
+    "name": "Karol Bujaček",
+    "url": "https://github.com/karol-bujacek"
+  },
+  "homepage": "https://github.com/karol-bujacek/leaflet-path-heat",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/karol-bujacek/leaflet-path-heat.git"
+  },
+  "bugs": {
+    "url": "https://github.com/karol-bujacek/leaflet-path-heat/issues"
+  },
+  "license": "BSD-2-Clause",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/types/index.d.ts",
+      "default": "./dist/leaflet-path-heat.js"
+    }
+  },
+  "types": "./dist/types/index.d.ts",
+  "files": [
+    "dist",
+    "src"
+  ],
+  "sideEffects": false,
+  "peerDependencies": {
+    "leaflet": "^1.9.0 || ^2.0.0-beta.1"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run lint && npm run typecheck && vitest run",
+    "build": "rolldown --config build/rolldown.config.js && tsc -p tsconfig.build.json",
+    "prepublishOnly": "npm run build"
+  },
+  "devDependencies": {
+    "@eslint/compat": "^2.1.1",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "@vitest/browser-playwright": "^5.1.2",
+    "eslint": "^10.17.0",
+    "eslint-config-mourner": "^5.0.2",
+    "eslint-plugin-baseline-js": "^0.7.7",
+    "leaflet": "^2.0.0-beta.1",
+    "leaflet-v1": "npm:leaflet@^1.9.4",
+    "playwright": "^1.66.0",
+    "rolldown": "^1.5.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  }
+}
