@@ -2,7 +2,7 @@ import type {LayerOptions} from 'leaflet';
 
 /** Options of the `smooth` style: blurred lines on a 1 px grid. */
 export interface SmoothStyleOptions {
-    /** Blur radius in pixels. */
+    /** How far a line spreads, in pixels: the reach of the whole blur. */
     blur: number;
 }
 
