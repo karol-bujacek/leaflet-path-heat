@@ -34,4 +34,24 @@ describe('PathHeatLayer', () => {
         layer.remove();
         expect(map.hasLayer(layer)).toBe(false);
     });
+
+    it('draws paths on a decorative canvas over the view, in both styles', async () => {
+        const at = (x: number, y: number): [number, number] => {
+            const {lat, lng} = map.containerPointToLatLng([x, y]);
+            return [lat, lng];
+        };
+        const layer = new PathHeatLayer([[at(50, 150), at(350, 150)]]).addTo(map);
+        const canvas = map.getPane('overlayPane')!.querySelector('canvas')!;
+        expect(canvas.getAttribute('aria-hidden')).toBe('true');
+        expect([canvas.width, canvas.height]).toEqual([400, 300]);
+
+        const alpha = (x: number, y: number) => canvas.getContext('2d')!.getImageData(x, y, 1, 1).data[3];
+        expect(alpha(200, 150)).toBeGreaterThan(0);
+        expect(alpha(200, 50)).toBe(0);
+
+        layer.setOptions({style: 'pixel', styleOptions: {cellSize: 10}}).addLatLngs([at(200, 20), at(200, 280)]);
+        await new Promise(requestAnimationFrame);
+        expect(alpha(200, 50)).toBeGreaterThan(0);
+        expect(layer.getBounds().contains(at(200, 20))).toBe(true);
+    });
 });
