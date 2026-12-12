@@ -1,0 +1,210 @@
+import {describe, expect, it} from 'vitest';
+import {colorizeGrid, drawGrid, gradientTable, type ColorizeOptions} from '../src/colorize.js';
+import type {Grid} from '../src/grid.js';
+import {sharedDefaults} from '../src/options.js';
+
+function gridOf(values: number[], cols = values.length, cellSize = 1): Grid {
+    return {data: new Float32Array(values), cols, rows: values.length / cols, x: 0, y: 0, cellSize};
+}
+
+/** A table whose color i is (i, i, i) with the given opacity, so a pixel's red is its value times 255. */
+function grayTable(alpha = 255): Uint8ClampedArray {
+    const table = new Uint8ClampedArray(1024);
+    for (let i = 0; i < 256; i++) table.set([i, i, i, alpha], 4 * i);
+    return table;
+}
+
+function colorize(values: number[], options: Partial<ColorizeOptions> = {}): ImageData {
+    return colorizeGrid(gridOf(values), {max: 10, scale: 'linear', table: grayTable(), minOpacity: 0, ...options});
+}
+
+/** The red channel (= value times 255) of each pixel. */
+function reds(image: ImageData): number[] {
+    return Array.from(image.data.filter((_, i) => i % 4 === 0));
+}
+
+function alphas(image: ImageData): number[] {
+    return Array.from(image.data.filter((_, i) => i % 4 === 3));
+}
+
+function color(table: Uint8ClampedArray, i: number): number[] {
+    return Array.from(table.subarray(4 * i, 4 * i + 4));
+}
+
+describe('gradientTable', () => {
+    it('has 256 colors', () => {
+        expect(gradientTable(sharedDefaults.gradient).length).toBe(1024);
+    });
+
+    it('has the colors of the first and the last stop at its ends', () => {
+        const table = gradientTable({0.4: 'blue', 0.65: 'lime', 1: 'red'});
+        expect(color(table, 0)).toEqual([0, 0, 255, 255]);
+        // below the first stop: the first stop's color
+        expect(color(table, 100)).toEqual([0, 0, 255, 255]);
+        expect(color(table, 255)).toEqual([255, 0, 0, 255]);
+    });
+
+    it('extends the last stop to the end', () => {
+        const table = gradientTable({0: '#000', 0.5: '#fff'});
+        expect(color(table, 0)).toEqual([0, 0, 0, 255]);
+        expect(color(table, 200)).toEqual([255, 255, 255, 255]);
+        expect(color(table, 255)).toEqual([255, 255, 255, 255]);
+    });
+
+    it('interpolates between the stops', () => {
+        const table = gradientTable({0: '#000', 1: '#fff'});
+        for (const i of [64, 128, 192]) expect(Math.abs(table[4 * i] - i)).toBeLessThanOrEqual(1);
+    });
+
+    it('keeps the opacity of the colors', () => {
+        const table = gradientTable({0: 'rgba(255, 0, 0, 0)', 1: 'rgba(255, 0, 0, 1)'});
+        expect(table[3]).toBe(0);
+        expect(table[1023]).toBe(255);
+    });
+
+    it('throws on an invalid stop', () => {
+        expect(() => gradientTable({1.5: 'red'})).toThrow();
+    });
+});
+
+describe('colorizeGrid', () => {
+    it('makes a pixel per cell', () => {
+        const image = colorizeGrid(gridOf([1, 2, 3, 4, 5, 6], 3), {
+            max: 6, scale: 'linear', table: grayTable(), minOpacity: 0
+        });
+        expect([image.width, image.height]).toEqual([3, 2]);
+        // 5 / 6 * 255 is 212.5, a bit less in floating point
+        expect(reds(image)).toEqual([43, 85, 128, 170, 212, 255]);
+    });
+
+    it('leaves cells with count 0 transparent', () => {
+        const image = colorize([0, 5, 0], {minOpacity: 0.3});
+        expect(alphas(image)).toEqual([0, 128, 0]);
+    });
+
+    it('maps the count linearly to the max and clamps above it', () => {
+        const image = colorize([1, 2.5, 5, 10, 25]);
+        expect(reds(image)).toEqual([26, 64, 128, 255, 255]);
+        // opacity follows the value
+        expect(alphas(image)).toEqual([26, 64, 128, 255, 255]);
+    });
+
+    it('takes a fixed max', () => {
+        expect(reds(colorize([4, 8], {max: 8}))).toEqual([128, 255]);
+        expect(reds(colorize([4, 8], {max: 16}))).toEqual([64, 128]);
+    });
+
+    it('maps with the square root', () => {
+        expect(reds(colorize([1, 2.5, 10, 40], {scale: 'sqrt'}))).toEqual(
+            [Math.round(255 * Math.sqrt(0.1)), 128, 255, 255]);
+    });
+
+    it('maps with the logarithm', () => {
+        const log = (c: number): number => Math.round(255 * Math.log(1 + c) / Math.log(11));
+        expect(reds(colorize([0.5, 1, 4, 10, 99], {scale: 'log'}))).toEqual([log(0.5), log(1), log(4), 255, 255]);
+    });
+
+    it('maps with a function and clamps its result', () => {
+        const calls: [number, number][] = [];
+        const scale = (count: number, max: number): number => {
+            calls.push([count, max]);
+            return count === 1 ? 0.5 : count === 2 ? 3 : count === 3 ? -1 : NaN;
+        };
+        const image = colorize([0, 1, 2, 3, 4], {scale, minOpacity: 0.2});
+        expect(reds(image)).toEqual([0, 128, 255, 51, 51]);
+        expect(alphas(image)).toEqual([0, 128, 255, 51, 51]);
+        // not called for empty cells
+        expect(calls).toEqual([[1, 10], [2, 10], [3, 10], [4, 10]]);
+    });
+
+    it('raises the value to minOpacity, color included', () => {
+        const image = colorize([0.1, 1, 5], {minOpacity: 0.25});
+        expect(reds(image)).toEqual([64, 64, 128]);
+        expect(alphas(image)).toEqual([64, 64, 128]);
+    });
+
+    it('draws every count above 0 fully when the max is not positive', () => {
+        expect(reds(colorize([0, 0.5, 3], {max: 0}))).toEqual([0, 255, 255]);
+    });
+
+    it('multiplies the opacity by the opacity of the color', () => {
+        const image = colorize([5, 10], {table: grayTable(128)});
+        expect(alphas(image)).toEqual([64, 128]);
+    });
+
+    it('colors by the gradient', () => {
+        const table = gradientTable({0: 'blue', 1: 'red'});
+        const image = colorize([10, 0.0001], {table, minOpacity: 0});
+        expect(Array.from(image.data.subarray(0, 4))).toEqual([255, 0, 0, 255]);
+        expect(Array.from(image.data.subarray(4, 7))).toEqual([0, 0, 255]);
+    });
+
+    it('reuses an image of the same size', () => {
+        const options = {max: 10, scale: 'linear' as const, table: grayTable(), minOpacity: 0};
+        const first = colorizeGrid(gridOf([5, 10], 2), options);
+        const second = colorizeGrid(gridOf([10, 0], 2), options, first);
+        expect(second).toBe(first);
+        expect(alphas(second)).toEqual([255, 0]);
+        expect(colorizeGrid(gridOf([1, 2, 3], 3), options, first)).not.toBe(first);
+    });
+
+    it('throws on an unknown scale', () => {
+        expect(() => colorize([1], {scale: 'cubic' as 'linear'})).toThrow('Unknown scale');
+    });
+});
+
+describe('drawGrid', () => {
+    function canvas(width: number, height: number): CanvasRenderingContext2D {
+        const c = document.createElement('canvas');
+        c.width = width;
+        c.height = height;
+        return c.getContext('2d')!;
+    }
+
+    it('draws each cell as a sharp square at the grid position', () => {
+        // 2 x 2 cells of 4 px, the grid starting 2 px left of and above the view
+        const grid = {...gridOf([10, 0, 5, 10], 2, 4), x: -2, y: -2};
+        const image = colorizeGrid(grid, {max: 10, scale: 'linear', table: grayTable(), minOpacity: 1});
+        const ctx = canvas(8, 8);
+        ctx.imageSmoothingEnabled = true;
+        drawGrid(ctx, grid, image, document.createElement('canvas'));
+
+        const pixels = ctx.getImageData(0, 0, 8, 8).data;
+        const rows = [];
+        for (let y = 0; y < 8; y++) {
+            let row = '';
+            for (let x = 0; x < 8; x++) row += pixels[4 * (8 * y + x) + 3] ? 'x' : '.';
+            rows.push(row);
+        }
+        expect(rows).toEqual([
+            'xx......',
+            'xx......',
+            'xxxxxx..',
+            'xxxxxx..',
+            'xxxxxx..',
+            'xxxxxx..',
+            '........',
+            '........'
+        ]);
+        // no smoothing: only full opacity, and smoothing is set back
+        expect(new Set(pixels.filter((_, i) => i % 4 === 3))).toEqual(new Set([0, 255]));
+        expect(ctx.imageSmoothingEnabled).toBe(true);
+    });
+
+    it('draws a grid smaller than the scratch canvas', () => {
+        const scratch = document.createElement('canvas');
+        scratch.width = 50;
+        scratch.height = 50;
+        const grid = gridOf([10, 10], 2);
+        const image = colorizeGrid(grid, {max: 10, scale: 'linear', table: grayTable(), minOpacity: 0});
+        const ctx = canvas(4, 1);
+        drawGrid(ctx, grid, image, scratch);
+        expect(Array.from(ctx.getImageData(0, 0, 4, 1).data.filter((_, i) => i % 4 === 3))).toEqual([255, 255, 0, 0]);
+    });
+
+    it('draws nothing for an empty grid', () => {
+        const grid = gridOf([], 0);
+        const image = colorizeGrid(grid, {max: 10, scale: 'linear', table: grayTable(), minOpacity: 0});
+        expect(() => drawGrid(canvas(2, 2), grid, image, document.createElement('canvas'))).not.toThrow();
+    });
+});

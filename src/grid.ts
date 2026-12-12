@@ -114,31 +114,81 @@ export function computeGrid(
 
     const data = buffers.data;
     const lastPath = buffers.lastPath;
-
-    // zoom-0 pixels to grid cells
-    const k = view.scale * pixelRatio / cell;
-    const offsetX = -col0;
-    const offsetY = -row0;
-
-    // widths in cells: a fixed one, or per segment
-    const widthScale = options.widthScale;
-    const fixedWidth = options.width * pixelRatio / cell;
-    const widthFactor = options.width * view.scale * pixelRatio / cell;
-
-    const tolerance2 = (SIMPLIFY_TOLERANCE / cell) ** 2;
-    const {coords, offsets, weights} = paths;
-
     let stamp = 0;
     let weight = 0;
 
-    function mark(col: number, row: number): void {
+    rasterize(paths, {
+        scale: view.scale * pixelRatio,
+        pixelRatio,
+        cell,
+        offsetX: -col0,
+        offsetY: -row0,
+        cols,
+        rows,
+        width: options.width,
+        widthScale: options.widthScale
+    }, (pathStamp, pathWeight) => {
+        stamp = pathStamp;
+        weight = pathWeight;
+    }, (col, row) => {
         if (col < 0 || row < 0 || col >= cols || row >= rows) return;
         const i = row * cols + col;
         if (lastPath[i] !== stamp) {
             lastPath[i] = stamp;
             data[i] += weight;
         }
-    }
+    }, buffers);
+
+    return {
+        data: data.subarray(0, size),
+        cols,
+        rows,
+        x: (col0 * cell - originX) / pixelRatio,
+        y: (row0 * cell - originY) / pixelRatio,
+        cellSize: options.cellSize
+    };
+}
+
+type Mark = (col: number, row: number) => void;
+
+/** Where `rasterize` draws: cells in device pixels, relative to a grid of `cols` x `rows` cells. */
+export interface RasterTarget {
+    /** Zoom-0 pixels times `scale` are absolute device pixels at the current zoom. */
+    scale: number;
+    /** Device pixels per CSS pixel. */
+    pixelRatio: number;
+    /** Cell size, in device pixels. */
+    cell: number;
+    /** Added to absolute cells to get the column / row in the grid. */
+    offsetX: number;
+    offsetY: number;
+    /** Cells outside 0..cols x 0..rows are not visited (may be `Infinity`). */
+    cols: number;
+    rows: number;
+    /** Width of a path: in CSS pixels, or in the unit of `widthScale` when that is given. */
+    width: number;
+    /** Zoom-0 pixels per unit of `width`, for each point (see `GridOptions`). */
+    widthScale?: ArrayLike<number>;
+}
+
+/**
+ * Visits the cells each path touches (see `computeGrid` for the rules). `startPath` is called before each path that
+ * is drawn, with a stamp unique to that path; `mark` may be called more than once for a cell of the same path, and for
+ * cells just outside the target.
+ */
+export function rasterize(
+    paths: GridPaths, target: RasterTarget, startPath: (stamp: number, weight: number) => void, mark: Mark,
+    stamps: {stamp: number}
+): void {
+    const {cell, offsetX, offsetY, cols, rows, widthScale} = target;
+
+    // zoom-0 pixels to grid cells; widths in cells: a fixed one, or per segment
+    const k = target.scale / cell;
+    const fixedWidth = target.width * target.pixelRatio / cell;
+    const widthFactor = target.width * target.scale / cell;
+
+    const tolerance2 = (SIMPLIFY_TOLERANCE / cell) ** 2;
+    const {coords, offsets, weights} = paths;
 
     function segment(ax: number, ay: number, bx: number, by: number, width: number): void {
         // each point of a cell is within sqrt(2) / 2 of its center, so from a width of sqrt(2) cells on, the capsule
@@ -150,9 +200,9 @@ export function computeGrid(
     for (let i = 0; i < paths.pathCount; i++) {
         const start = offsets[i];
         const end = offsets[i + 1];
-        weight = weights[i];
+        const weight = weights[i];
         if (end - start < 2 || !(weight > 0)) continue;
-        stamp = ++buffers.stamp;
+        startPath(++stamps.stamp, weight);
 
         let prev = start;
         let px = coords[2 * start] * k + offsetX;
@@ -170,18 +220,7 @@ export function computeGrid(
             py = qy;
         }
     }
-
-    return {
-        data: data.subarray(0, size),
-        cols,
-        rows,
-        x: (col0 * cell - originX) / pixelRatio,
-        y: (row0 * cell - originY) / pixelRatio,
-        cellSize: options.cellSize
-    };
 }
-
-type Mark = (col: number, row: number) => void;
 
 // the result of clip: the parameters of the clipped part
 let clipT0 = 0;

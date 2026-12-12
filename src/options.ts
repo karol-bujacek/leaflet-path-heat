@@ -29,15 +29,23 @@ export type HeatGradient = Record<number, string>;
 
 /**
  * The count that maps to the end of the gradient: a fixed number, or computed from the counts in the view (`'view'`)
- * or in all data at the current zoom (`'data'`), at a percentile in the 0..1 range. `'auto'` is
- * `{from: 'view', percentile: 0.99}`.
+ * or in all data at the current zoom (`'data'`), at a percentile in the 0..1 range (default 0.99) of the cells that
+ * paths touch. `'auto'` is `{from: 'view', percentile: 0.99}`.
+ *
+ * - `'view'` is exact and cheap, but colors change while panning.
+ * - `'data'` keeps colors stable while panning. It is computed once per zoom level (again after the data changes),
+ *   which takes longer the more cells the paths touch at that zoom. For the `smooth` style it is approximate: it is
+ *   taken before the blur, which lowers the peaks, so the heatmap looks fainter than with `'view'`.
  */
 export type HeatMax = number | 'auto' | {from: 'view' | 'data'; percentile?: number};
 
-/** Maps a cell count to the 0..1 range; the result is clamped to 0..1. */
+/** Maps a cell count (above 0) to the 0..1 range; the result is clamped to 0..1. */
 export type HeatScaleFunction = (count: number, max: number) => number;
 
-/** How a cell count is mapped to the gradient: a built-in curve or a function. */
+/**
+ * How a cell count is mapped to the gradient: a built-in curve or a function. `'linear'` is count / max, `'sqrt'`
+ * its square root, `'log'` is log(1 + count) / log(1 + max).
+ */
 export type HeatScale = 'linear' | 'sqrt' | 'log' | HeatScaleFunction;
 
 /** The options shared by all styles. */
