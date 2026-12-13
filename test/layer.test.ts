@@ -258,6 +258,45 @@ describe('setOptions', () => {
     });
 });
 
+describe('smooth style', () => {
+    it('keeps the center of a single path and fades its edge out to 0', () => {
+        new PathHeatLayer([row(150)], {minOpacity: 0.2}).addTo(map);
+        const down = column(200, 150, 175);
+        // the only path is the max: the end of the gradient, fully opaque at its center
+        expect(Math.max(...column(200, 145, 155))).toBe(255);
+        // from the center outwards: never rising, down to 0 within the blur's reach (8 px), and the last cell that
+        // is drawn is far fainter than minOpacity: no hard edge
+        for (let i = 1; i < down.length; i++) expect(down[i]).toBeLessThanOrEqual(down[i - 1]);
+        let last = down.length - 1;
+        while (last > 0 && down[last] === 0) last--;
+        expect(last).toBeGreaterThan(4);
+        expect(last).toBeLessThan(12);
+        expect(down[last]).toBeLessThan(0.2 * 255 / 4);
+    });
+
+    it('draws the same with the max from the view and from the data when the view shows all data', async () => {
+        const inside = (y: number): LatLngTuple[] => [at(50, y), at(350, y)];
+        const layer = new PathHeatLayer([inside(100), inside(100), inside(100), inside(200)]).addTo(map);
+        const view = column(200, 80, 220);
+        expect(Math.max(...view)).toBe(255);
+
+        layer.setOptions({max: {from: 'data'}});
+        await frame();
+        expect(column(200, 80, 220)).toEqual(view);
+    });
+
+    it('keeps the center of a path with a width in meters', async () => {
+        const layer = new PathHeatLayer([row(150)], {width: 6}).addTo(map);
+        const pixels = column(200, 140, 160);
+        const metersPerPixel = map.distance(at(200, 150), at(200, 151));
+
+        layer.setOptions({width: 6 * metersPerPixel, widthUnit: 'm'});
+        await frame();
+        const meters = column(200, 140, 160);
+        for (let i = 0; i < pixels.length; i++) expect(Math.abs(meters[i] - pixels[i])).toBeLessThanOrEqual(2);
+    });
+});
+
 describe('moving the map', () => {
     it('redraws after a pan, also the paths that come into view', async () => {
         new PathHeatLayer([row(100), row(350)]).addTo(map);

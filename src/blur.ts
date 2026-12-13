@@ -39,8 +39,7 @@ export function blurGrid(grid: Grid, radius: number, buffers = new BlurBuffers()
         buffers.counts = new Uint32Array(cols);
     }
 
-    // box radii adding up to r, e.g. 8 = 2 + 3 + 3
-    const boxes = [Math.floor(r / 3), Math.floor((r + 1) / 3), Math.floor((r + 2) / 3)].filter(b => b > 0);
+    const boxes = boxRadii(r);
 
     let src: Float32Array = grid.data;
     let dst: Float32Array = buffers.temp.subarray(0, size);
@@ -55,6 +54,39 @@ export function blurGrid(grid: Grid, radius: number, buffers = new BlurBuffers()
     // as many horizontal as vertical passes: an even number, so the result is back in grid.data
 
     return grid;
+}
+
+/** The box radii of the passes, adding up to `r` cells, e.g. 8 = 2 + 3 + 3. */
+function boxRadii(r: number): number[] {
+    return [Math.floor(r / 3), Math.floor((r + 1) / 3), Math.floor((r + 2) / 3)].filter(b => b > 0);
+}
+
+/**
+ * The factor that brings the center of a straight line, `width` CSS pixels wide, back to its value before
+ * `blurGrid` with the same `radius` and `cellSize`. The blur keeps the total weight, so it spreads a line narrower
+ * than its reach over a wider band and lowers its center; multiplying the blurred grid by this factor keeps the
+ * value of a single line at its center, while its edges still fade out to 0. It is 1 for a line at least as wide
+ * as the blur's reach and when there is no blur.
+ */
+export function lineGain(radius: number, width: number, cellSize: number): number {
+    const r = Math.round(radius / cellSize);
+    if (!(r > 0)) return 1;
+    // the cells across the line, as the grid touches them (at least the one its center line passes through);
+    // from 2r + 1 cells on, the center keeps its value
+    const n = Math.min(Math.max(1, Math.round(width / cellSize)), 2 * r + 1);
+    if (n === 2 * r + 1) return 1;
+
+    // the line's cross-section with r free cells on both sides, blurred by the horizontal passes of blurGrid
+    // (the vertical ones keep a long line as it is)
+    const len = n + 2 * r;
+    let src = new Float32Array(len).fill(1, r, r + n);
+    let dst = new Float32Array(len);
+    for (const box of boxRadii(r)) {
+        boxRow(src, dst, 0, len, box);
+        [src, dst] = [dst, src];
+    }
+    // the center of the line, or the higher of the two middle cells
+    return 1 / src[r + (n >> 1)];
 }
 
 /** One horizontal box pass over the row of `len` cells that starts at `start`; cells outside the row count as 0. */

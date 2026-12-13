@@ -1,9 +1,9 @@
 /**
- * Renderers: turn the projected paths into a density grid, ready to be colorized. The layer picks one by `style`.
- * `smooth` and `pixel` share the grid renderer; they differ only in cell size and blur.
+ * Renderers: turn the projected paths into a density grid, and blur its values once they are normalized. The layer
+ * picks one by `style`. `smooth` and `pixel` share the grid renderer; they differ only in cell size and blur.
  */
 
-import {blurGrid, BlurBuffers} from './blur.js';
+import {blurGrid, BlurBuffers, lineGain} from './blur.js';
 import {computeGrid, GridBuffers, type Grid, type GridPaths, type GridView} from './grid.js';
 import {dataCounts} from './normalize.js';
 import type {ResolvedStyle} from './options.js';
@@ -20,8 +20,15 @@ export interface RenderInput {
 }
 
 export interface HeatRenderer {
-    /** The density grid of the view, ready to colorize. */
+    /** The density grid of the view: the counts, not blurred. The grid and its buffer are reused between calls. */
     grid(input: RenderInput, view: GridView): Grid;
+    /**
+     * Blurs the grid after its counts are normalized to values (`normalizeGrid`), in place, if the style blurs.
+     * Blurring the values, not the counts, makes the edges fade out to 0. Returns the gain to multiply the blurred
+     * values by, so that the center of a single path `lineWidth` CSS pixels wide keeps its value (see `lineGain`);
+     * 1 if the style doesn't blur.
+     */
+    blurValues(values: Grid, lineWidth: number): number;
     /** The counts of all cells the paths touch at `scale` (zoom-0 pixels times `scale` are absolute pixels), sorted. */
     dataCounts(input: RenderInput, scale: number): Float32Array;
     /**
@@ -35,6 +42,9 @@ export interface HeatRenderer {
 class GridRenderer implements HeatRenderer {
     private readonly gridBuffers = new GridBuffers();
     private readonly blurBuffers = new BlurBuffers();
+    // the last gain and what it was computed for (blur, line width, cell size), so that redraws reuse it
+    private gain = 1;
+    private readonly gainFor = [NaN, NaN, NaN];
 
     /**
      * @param cellSize Cell size in CSS pixels; one device pixel when not set.
@@ -51,14 +61,26 @@ class GridRenderer implements HeatRenderer {
     }
 
     grid(input: RenderInput, view: GridView): Grid {
-        const grid = computeGrid(input.paths, view, {
+        return computeGrid(input.paths, view, {
             cellSize: this.cell(input.pixelRatio),
             width: input.width,
             widthScale: input.widthScale,
             margin: this.blur,
             pixelRatio: input.pixelRatio
         }, this.gridBuffers);
-        return this.blur > 0 ? blurGrid(grid, this.blur, this.blurBuffers) : grid;
+    }
+
+    blurValues(values: Grid, lineWidth: number): number {
+        if (!(this.blur > 0)) return 1;
+        blurGrid(values, this.blur, this.blurBuffers);
+        const last = this.gainFor;
+        if (last[0] !== this.blur || last[1] !== lineWidth || last[2] !== values.cellSize) {
+            this.gain = lineGain(this.blur, lineWidth, values.cellSize);
+            last[0] = this.blur;
+            last[1] = lineWidth;
+            last[2] = values.cellSize;
+        }
+        return this.gain;
     }
 
     dataCounts(input: RenderInput, scale: number): Float32Array {

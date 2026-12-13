@@ -34,8 +34,9 @@ export type HeatGradient = Record<number, string>;
  *
  * - `'view'` is exact and cheap, but colors change while panning.
  * - `'data'` keeps colors stable while panning. It is computed once per zoom level (again after the data changes),
- *   which takes longer the more cells the paths touch at that zoom. For the `smooth` style it is approximate: it is
- *   taken before the blur, which lowers the peaks, so the heatmap looks fainter than with `'view'`.
+ *   which takes longer the more cells the paths touch at that zoom.
+ *
+ * Both count paths before the `smooth` style blurs them, so they agree when the view shows all the data.
  */
 export type HeatMax = number | 'auto' | {from: 'view' | 'data'; percentile?: number};
 
@@ -56,7 +57,10 @@ export interface PathHeatSharedOptions extends LayerOptions {
     widthUnit?: 'px' | 'm';
     /** Color stops of the heatmap. */
     gradient?: HeatGradient;
-    /** Opacity the heatmap starts at. */
+    /**
+     * Opacity the heatmap starts at: the smallest value of a place that any path touches. The `smooth` style blurs
+     * after it, so its edges fade out below it.
+     */
     minOpacity?: number;
     /** The count that maps to the end of the gradient. */
     max?: HeatMax;

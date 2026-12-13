@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {blurGrid, BlurBuffers} from '../src/blur.js';
+import {blurGrid, BlurBuffers, lineGain} from '../src/blur.js';
 import type {Grid} from '../src/grid.js';
 
 function gridOf(cols: number, rows: number, cells: [number, number, number][] = [], cellSize = 1): Grid {
@@ -136,5 +136,45 @@ describe('blurGrid', () => {
         blurGrid({data, cols: 5, rows: 5, x: 0, y: 0, cellSize: 1}, 2);
         expect(total({data, cols: 5, rows: 5, x: 0, y: 0, cellSize: 1})).toBeCloseTo(1, 5);
         expect(buffer[25]).toBe(9);
+    });
+});
+
+describe('lineGain', () => {
+    /** The middle row of a vertical line `width` cells wide, blurred, times the gain. */
+    function blurredLine(width: number, radius: number): number[] {
+        const size = 2 * (radius + width) + 21;
+        const left = (size - width) >> 1;
+        const cells: [number, number, number][] = [];
+        for (let row = 0; row < size; row++) {
+            for (let col = left; col < left + width; col++) cells.push([col, row, 1]);
+        }
+        const g = blurGrid(gridOf(size, size, cells), radius);
+        const gain = lineGain(radius, width, 1);
+        return Array.from(g.data.subarray((size >> 1) * size, (size >> 1) * size + size), v => v * gain);
+    }
+
+    it('brings the center of a blurred line back to its value', () => {
+        for (const [width, radius] of [[1, 8], [2, 8], [3, 8], [4, 5], [2, 1], [1, 30]]) {
+            expect(Math.max(...blurredLine(width, radius))).toBeCloseTo(1, 5);
+        }
+    });
+
+    it('is 1 without a blur and for a line as wide as the blur reaches', () => {
+        expect(lineGain(0, 2, 1)).toBe(1);
+        expect(lineGain(0.4, 2, 1)).toBe(1);
+        expect(lineGain(8, 17, 1)).toBe(1);
+        expect(lineGain(8, 100, 1)).toBe(1);
+        expect(lineGain(8, 16, 1)).toBeGreaterThan(1);
+    });
+
+    it('grows as the line gets narrower than the blur', () => {
+        expect(lineGain(8, 1, 1)).toBeGreaterThan(lineGain(8, 2, 1));
+        expect(lineGain(8, 2, 1)).toBeGreaterThan(lineGain(8, 4, 1));
+        // a line narrower than a cell still touches one
+        expect(lineGain(8, 0.2, 1)).toBe(lineGain(8, 1, 1));
+    });
+
+    it('measures the radius and the width in CSS pixels', () => {
+        expect(lineGain(16, 4, 2)).toBe(lineGain(8, 2, 1));
     });
 });

@@ -2,9 +2,9 @@
 // animation frames) is inherited from Leaflet.heat (https://github.com/Leaflet/Leaflet.heat),
 // (c) Volodymyr Agafonkin, BSD-2-Clause.
 
-import {DomUtil, Layer, Util, version, type LatLngBounds, type LayerOptions, type MapListeners, type Point,
+import {DomUtil, Layer, Point, Util, version, type LatLngBounds, type LayerOptions, type MapListeners,
     type ZoomAnimEvent} from 'leaflet';
-import {colorizeGrid, drawGrid, gradientTable} from './colorize.js';
+import {drawGrid, gradientTable, normalizeGrid, paintGrid} from './colorize.js';
 import {DataCountsCache, resolveMax, sortedPercentile, viewMax, ViewMaxBuffers,
     type ResolvedMax} from './normalize.js';
 import {defaultStyle, mergeStyle, sharedDefaults, styleDefaults, type PathHeatLayerOptions,
@@ -243,13 +243,11 @@ export class PathHeatLayer extends Layer<PathHeatResolvedOptions> {
             sortedPercentile(this._dataCounts.get(this._zoom, () => this._renderer.dataCounts(input, scale)),
                 m.percentile);
 
+        // normalized before the blur, so that the blur fades the edges out to 0
+        normalizeGrid(grid, {max, scale: options.scale, minOpacity: options.minOpacity});
+        const gain = this._renderer.blurValues(grid, this._lineWidth());
         this._table ??= gradientTable(options.gradient);
-        this._image = colorizeGrid(grid, {
-            max,
-            scale: options.scale,
-            table: this._table,
-            minOpacity: options.minOpacity
-        }, this._image);
+        this._image = paintGrid(grid, this._table, this._image, gain);
 
         const ctx = this._ctx;
         const canvas = this._canvas!;
@@ -257,6 +255,17 @@ export class PathHeatLayer extends Layer<PathHeatResolvedOptions> {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
         drawGrid(ctx, grid, this._image, this._scratch);
+    }
+
+    /** The width of a path in CSS pixels; for a width in meters, at the center of the view the canvas is drawn for. */
+    private _lineWidth(): number {
+        const {width, widthUnit} = this.options;
+        if (widthUnit === 'px') return width;
+        const map = this._map;
+        const center = this._origin.add(this._size.divideBy(2));
+        const metersPerPixel = map.distance(map.unproject(center, this._zoom),
+            map.unproject(new Point(center.x, center.y + 1), this._zoom));
+        return metersPerPixel > 0 ? width / metersPerPixel : width;
     }
 
     /**

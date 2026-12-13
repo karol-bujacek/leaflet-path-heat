@@ -2,8 +2,9 @@
 // Leaflet.heat (https://github.com/Leaflet/Leaflet.heat), see LICENSE.
 
 /**
- * Colorizing: a density grid, normalized with `max` and `scale`, to an image colored by the gradient, and the image
- * drawn on the map's canvas.
+ * Colorizing: a density grid normalized with `max` and `scale` to values, the values painted into an image colored
+ * by the gradient, and the image drawn on the map's canvas. A blurred style blurs the values between the two steps,
+ * so that its edges fade out.
  */
 
 import type {Grid} from './grid.js';
@@ -31,30 +32,23 @@ export function gradientTable(gradient: HeatGradient): Uint8ClampedArray {
     return ctx.getImageData(0, 0, 256, 1).data;
 }
 
-/** How a grid is colorized. */
-export interface ColorizeOptions {
+/** How the counts of a grid are normalized to values. */
+export interface NormalizeOptions {
     /** The count that maps to the end of the gradient. */
     max: number;
     /** How a count is mapped to 0..1. */
     scale: HeatScale;
-    /** The gradient, from `gradientTable`. */
-    table: Uint8ClampedArray;
-    /** Opacity of the smallest count above 0 (cells with count 0 stay transparent). */
+    /** The smallest value of a count above 0 (cells with count 0 stay 0). */
     minOpacity: number;
 }
 
 /**
- * Colorizes the grid into an image of `cols` x `rows` pixels, one per cell, in one pass. A cell with count `c` gets
- * the value `v = scale(c, max)` clamped to 0..1 (see `scaleCount`), raised to `minOpacity` if `c > 0`; its color is
- * the gradient at `v` and its opacity is `v` times the color's own opacity. Cells with count 0 are transparent.
- *
- * Reuses `image` if it has the grid's size.
+ * Normalizes the counts of the grid to values in 0..1, in place (its `data` is overwritten), and returns it. A cell
+ * with count `c > 0` gets `scale(c, max)` clamped to `minOpacity`..1 (see `HeatScale`); a cell with count 0 stays 0.
  */
-export function colorizeGrid(grid: Grid, options: ColorizeOptions, image?: ImageData): ImageData {
-    const {cols, rows, data} = grid;
-    const out = image && image.width === cols && image.height === rows ? image : new ImageData(cols || 1, rows || 1);
-    const pixels = out.data;
-    const {max, scale, table} = options;
+export function normalizeGrid(grid: Grid, options: NormalizeOptions): Grid {
+    const data = grid.data;
+    const {max, scale} = options;
     const minOpacity = Math.min(1, Math.max(0, options.minOpacity));
 
     // built-in scales are computed inline, a function is called and its result clamped
@@ -65,11 +59,10 @@ export function colorizeGrid(grid: Grid, options: ColorizeOptions, image?: Image
     const invMax = 1 / max;
     const invLogMax = 1 / Math.log1p(max);
 
-    for (let i = 0, n = cols * rows; i < n; i++) {
+    for (let i = 0, n = grid.cols * grid.rows; i < n; i++) {
         const c = data[i];
-        const p = 4 * i;
         if (!(c > 0)) {
-            pixels[p + 3] = 0;
+            data[i] = 0;
             continue;
         }
 
@@ -84,6 +77,32 @@ export function colorizeGrid(grid: Grid, options: ColorizeOptions, image?: Image
         // clamps to minOpacity..1, NaN included
         if (!(v > minOpacity)) v = minOpacity;
         else if (v > 1) v = 1;
+        data[i] = v;
+    }
+    return grid;
+}
+
+/**
+ * Paints a grid of values (from `normalizeGrid`, maybe blurred) into an image of `cols` x `rows` pixels, one per
+ * cell. A cell's value is multiplied by `gain` (see `lineGain`) and clamped to 0..1, giving `v`; the cell gets the
+ * gradient's color at `v` and the opacity `v` times the color's own opacity, with no minimum: cells at 0 are
+ * transparent and small values fade out.
+ *
+ * Reuses `image` if it has the grid's size.
+ */
+export function paintGrid(grid: Grid, table: Uint8ClampedArray, image?: ImageData, gain = 1): ImageData {
+    const {cols, rows, data} = grid;
+    const out = image && image.width === cols && image.height === rows ? image : new ImageData(cols || 1, rows || 1);
+    const pixels = out.data;
+
+    for (let i = 0, n = cols * rows; i < n; i++) {
+        let v = data[i] * gain;
+        const p = 4 * i;
+        if (!(v > 0)) {
+            pixels[p + 3] = 0;
+            continue;
+        }
+        if (v > 1) v = 1;
 
         const j = 4 * Math.round(v * 255);
         pixels[p] = table[j];

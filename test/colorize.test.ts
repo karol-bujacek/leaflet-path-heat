@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
-import {colorizeGrid, drawGrid, gradientTable, type ColorizeOptions} from '../src/colorize.js';
+import {blurGrid, lineGain} from '../src/blur.js';
+import {drawGrid, gradientTable, normalizeGrid, paintGrid, type NormalizeOptions} from '../src/colorize.js';
 import type {Grid} from '../src/grid.js';
 import {sharedDefaults} from '../src/options.js';
 
@@ -14,8 +15,19 @@ function grayTable(alpha = 255): Uint8ClampedArray {
     return table;
 }
 
+type ColorizeOptions = NormalizeOptions & {table: Uint8ClampedArray};
+
+/** Normalizes and paints the grid, as the layer does when it doesn't blur. */
+function colorizeGrid(grid: Grid, options: ColorizeOptions, image?: ImageData): ImageData {
+    return paintGrid(normalizeGrid(grid, options), options.table, image);
+}
+
 function colorize(values: number[], options: Partial<ColorizeOptions> = {}): ImageData {
     return colorizeGrid(gridOf(values), {max: 10, scale: 'linear', table: grayTable(), minOpacity: 0, ...options});
+}
+
+function normalize(values: number[], options: Partial<NormalizeOptions> = {}): number[] {
+    return Array.from(normalizeGrid(gridOf(values), {max: 10, scale: 'linear', minOpacity: 0, ...options}).data);
 }
 
 /** The red channel (= value times 255) of each pixel. */
@@ -67,7 +79,62 @@ describe('gradientTable', () => {
     });
 });
 
-describe('colorizeGrid', () => {
+describe('normalizeGrid', () => {
+    it('overwrites the counts with values in 0..1', () => {
+        const grid = gridOf([0, 2.5, 10, 20]);
+        expect(normalizeGrid(grid, {max: 10, scale: 'linear', minOpacity: 0})).toBe(grid);
+        expect(Array.from(grid.data)).toEqual([0, 0.25, 1, 1]);
+    });
+
+    it('raises counts above 0 to minOpacity and keeps 0 at 0', () => {
+        expect(normalize([0, 0.5, 5], {minOpacity: 0.2})).toEqual([0, Math.fround(0.2), 0.5]);
+    });
+
+    it('clamps minOpacity to 0..1', () => {
+        expect(normalize([0, 5], {minOpacity: 2})).toEqual([0, 1]);
+        expect(normalize([0, 5], {minOpacity: -1})).toEqual([0, 0.5]);
+    });
+});
+
+describe('paintGrid', () => {
+    it('paints values with no minimum opacity', () => {
+        const image = paintGrid(gridOf([0, 0.01, 0.5, 1, 2]), grayTable());
+        expect(alphas(image)).toEqual([0, 3, 128, 255, 255]);
+        expect(reds(image)).toEqual([0, 3, 128, 255, 255]);
+    });
+
+    it('multiplies the values by the gain before clamping', () => {
+        const image = paintGrid(gridOf([0, 0.1, 0.25, 0.5]), grayTable(), undefined, 4);
+        expect(alphas(image)).toEqual([0, 102, 255, 255]);
+    });
+
+    it('fades the edge of a blurred line out to 0', () => {
+        // a vertical line one cell wide with count 1, normalized with minOpacity, blurred, and painted with the gain
+        // of the blur; the profile is taken across the middle row, from the line to the right
+        const size = 41;
+        const values = new Array<number>(size * size).fill(0);
+        for (let row = 0; row < size; row++) values[row * size + 20] = 1;
+        const grid = normalizeGrid(gridOf(values, size), {max: 10, scale: 'linear', minOpacity: 0.3});
+        blurGrid(grid, 8);
+        const middle = 20 * size;
+        const reach = Array.from(grid.data.slice(middle + 20, middle + size));
+        const image = paintGrid(grid, grayTable(), undefined, lineGain(8, 1, 1));
+        const profile = alphas(image).slice(middle + 20, middle + size);
+
+        // the center keeps its value (minOpacity), the blur reaches 8 cells out
+        expect(Math.abs(profile[0] - 0.3 * 255)).toBeLessThanOrEqual(1);
+        expect(reach[8]).toBeGreaterThan(0);
+        expect(reach[9]).toBe(0);
+        // from the line outwards the opacity never rises and fades out to 0 at the reach, with no jump from
+        // minOpacity to 0 there
+        for (let i = 1; i < profile.length; i++) expect(profile[i]).toBeLessThanOrEqual(profile[i - 1]);
+        expect(profile[8]).toBeGreaterThan(0);
+        expect(profile[8]).toBeLessThan(profile[0] / 10);
+        expect(profile[9]).toBe(0);
+    });
+});
+
+describe('normalizeGrid and paintGrid', () => {
     it('makes a pixel per cell', () => {
         const image = colorizeGrid(gridOf([1, 2, 3, 4, 5, 6], 3), {
             max: 6, scale: 'linear', table: grayTable(), minOpacity: 0

@@ -1,6 +1,6 @@
 /**
- * Normalization: the count that maps to the end of the gradient (`max`). The `scale` is applied while colorizing
- * (`colorizeGrid`), on the main thread: a custom `scale` is a function, which can't be sent to a worker.
+ * Normalization: the count that maps to the end of the gradient (`max`). The `scale` is applied in `normalizeGrid`,
+ * on the main thread: a custom `scale` is a function, which can't be sent to a worker.
  */
 
 import {type GridPaths, type Grid, rasterize} from './grid.js';
@@ -111,8 +111,8 @@ export interface DataCountsOptions {
 
 /**
  * The counts of all cells that any path touches at the given zoom (`scale`), not only those in the view, sorted
- * from the smallest. Cells are the same as in `computeGrid`, but kept sparse (only the touched ones) and not blurred,
- * so for a blurred style the result is approximate: blurring lowers the peaks.
+ * from the smallest. Cells are the same as in `computeGrid`, but kept sparse (only the touched ones). They are not
+ * blurred, like the grid a `'view'` max is taken from: a blurred style blurs after normalizing.
  *
  * Takes time and memory in proportion to the length of all paths at that zoom, in cells: cache the result.
  */
