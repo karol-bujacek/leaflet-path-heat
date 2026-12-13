@@ -1,6 +1,7 @@
 /**
  * Renderers: turn the projected paths into a density grid, and draw its values once they are normalized. The layer
- * picks one by `style`. `smooth` and `pixel` share the grid renderer; they differ only in cell size and blur.
+ * picks one by `style`. `smooth` and `pixel` share the grid renderer; they differ only in cell size and blur (and so
+ * in the cells `max` is counted in).
  * `hexbin` has its own.
  */
 
@@ -29,12 +30,21 @@ export interface HeatRenderer {
      */
     grid(input: RenderInput, view: GridView): Counts;
     /**
+     * The counts a `'view'` max is taken from, for the same input and view as the last `grid` call: the grid itself,
+     * or for a blurred style the counts in cells the size of the blur (see `maxCellSize`). Call it before the grid is
+     * normalized.
+     */
+    maxCounts(input: RenderInput, view: GridView): Counts;
+    /**
      * Draws the grid of the last `grid` call on the canvas, after its counts were normalized to values
      * (`normalizeGrid`). A style that blurs blurs the values first, not the counts, so that the edges fade out to 0,
      * keeping the center of a single path `lineWidth` CSS pixels wide at its value (see `lineGain`).
      */
     draw(ctx: CanvasRenderingContext2D, table: Uint8ClampedArray, lineWidth: number): void;
-    /** The counts of all cells the paths touch at `scale` (zoom-0 pixels times `scale` are absolute pixels), sorted. */
+    /**
+     * The counts of all cells the paths touch at `scale` (zoom-0 pixels times `scale` are absolute pixels), sorted:
+     * the cells of `maxCounts`, for a `'data'` max.
+     */
     dataCounts(input: RenderInput, scale: number): Float32Array;
     /**
      * Changes when an option changes the cells of `dataCounts` (not counting the input), so that their cache must be
@@ -43,9 +53,16 @@ export interface HeatRenderer {
     readonly cellKey: string;
 }
 
-/** A square grid, optionally blurred. */
+/**
+ * A square grid, optionally blurred.
+ *
+ * A blurred grid shows the paths within about the blur's reach of each cell (the blur adds up the cells around it,
+ * `lineGain` brings a single line back to its count). So that its colors mean the same as those of a grid of that
+ * cell size, `max` is counted in cells the size of the blur, not in the cells that are drawn.
+ */
 class GridRenderer implements HeatRenderer {
     private readonly gridBuffers = new GridBuffers();
+    private readonly maxBuffers = new GridBuffers();
     private readonly blurBuffers = new BlurBuffers();
     private last: Grid | undefined;
     // the colorized grid, and a canvas to draw it from
@@ -62,11 +79,21 @@ class GridRenderer implements HeatRenderer {
     constructor(public cellSize: number | undefined, public blur: number) {}
 
     get cellKey(): string {
-        return `cell ${this.cellSize}`;
+        return `cell ${this.cellSize} blur ${this.blur}`;
     }
 
     private cell(pixelRatio: number): number {
         return this.cellSize ?? 1 / pixelRatio;
+    }
+
+    /** Whether the grid is blurred: by at least one cell, as `blurGrid` rounds it. */
+    private blurs(pixelRatio: number): boolean {
+        return Math.round(this.blur / this.cell(pixelRatio)) > 0;
+    }
+
+    /** The cell size `max` is counted in, in CSS pixels: the blur's reach, or the cell size without blur. */
+    private maxCellSize(pixelRatio: number): number {
+        return this.blurs(pixelRatio) ? this.blur : this.cell(pixelRatio);
     }
 
     grid(input: RenderInput, view: GridView): Grid {
@@ -78,6 +105,16 @@ class GridRenderer implements HeatRenderer {
             pixelRatio: input.pixelRatio
         }, this.gridBuffers);
         return this.last;
+    }
+
+    maxCounts(input: RenderInput, view: GridView): Counts {
+        if (!this.blurs(input.pixelRatio) && this.last) return this.last;
+        return computeGrid(input.paths, view, {
+            cellSize: this.maxCellSize(input.pixelRatio),
+            width: input.width,
+            widthScale: input.widthScale,
+            pixelRatio: input.pixelRatio
+        }, this.maxBuffers);
     }
 
     draw(ctx: CanvasRenderingContext2D, table: Uint8ClampedArray, lineWidth: number): void {
@@ -106,7 +143,7 @@ class GridRenderer implements HeatRenderer {
     dataCounts(input: RenderInput, scale: number): Float32Array {
         return dataCounts(input.paths, {
             scale,
-            cellSize: this.cell(input.pixelRatio),
+            cellSize: this.maxCellSize(input.pixelRatio),
             width: input.width,
             widthScale: input.widthScale,
             pixelRatio: input.pixelRatio
@@ -135,6 +172,10 @@ class HexRenderer implements HeatRenderer {
             pixelRatio: input.pixelRatio
         }, this.gridBuffers);
         return this.last;
+    }
+
+    maxCounts(input: RenderInput, view: GridView): Counts {
+        return this.last ?? this.grid(input, view);
     }
 
     draw(ctx: CanvasRenderingContext2D, table: Uint8ClampedArray): void {

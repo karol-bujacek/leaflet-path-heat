@@ -135,7 +135,7 @@ paths that cross it. The counts are mapped to 0..1 by `max` and `scale`, start a
 
 | Style | Option | Type | Default | Description |
 |---|---|---|---|---|
-| `'smooth'` | `blur` | `number` | `8` | How far a line spreads, in pixels: the reach of the whole blur. |
+| `'smooth'` | `blur` | `number` | `8` | How far a line spreads, in pixels: the reach of the whole blur. Also the size of the cells `max` is counted in (see [max](#max)). |
 | `'pixel'` | `cellSize` | `number` | `8` | Cell size in pixels, above `0`. |
 | `'hexbin'` | `hexSize` | `number` | `8` | Hexagon size in pixels, above `0`: from its center to each corner. A hexagon is `√3 × hexSize` wide and `2 × hexSize` tall. |
 
@@ -151,8 +151,13 @@ Style options left out come from that style's defaults: `{style: 'pixel'}` alone
   paths touch at that zoom.
 - `'auto'`: `{from: 'view', percentile: 0.99}`.
 
-Both count paths before the `smooth` style blurs them, so they agree when the view shows all the data. A percentile
-below 1 keeps a few very busy cells from making everything else faint.
+The `smooth` style shows the paths within about `blur` pixels of each place, so for it `max` is counted in cells of
+`blur` pixels, aligned to the map like the `pixel` style's cells (plain counts, not blurred): a fixed `max: 20` means
+"20 paths within about `blur` pixels", and the same paths look alike in all styles. With `blur: 0`, it is counted per
+pixel.
+
+`'view'` and `'data'` count the same cells, so they agree when the view shows all the data. A percentile below 1 keeps
+a few very busy cells from making everything else faint.
 
 #### scale
 

@@ -96,7 +96,7 @@ function select(values: Float32Array, k: number, n: number): number {
     return values[k];
 }
 
-/** What `dataCounts` needs to know about the grid: the same as for the grid that is drawn. */
+/** What `dataCounts` needs to know about the grid: the same as for the grid a `'view'` max is taken from. */
 export interface DataCountsOptions {
     /** Zoom-0 pixels times `scale` are absolute pixels at the current zoom. */
     scale: number;
@@ -112,8 +112,8 @@ export interface DataCountsOptions {
 
 /**
  * The counts of all cells that any path touches at the given zoom (`scale`), not only those in the view, sorted
- * from the smallest. Cells are the same as in `computeGrid`, but kept sparse (only the touched ones). They are not
- * blurred, like the grid a `'view'` max is taken from: a blurred style blurs after normalizing.
+ * from the smallest. Cells are the same as in `computeGrid`, but kept sparse (only the touched ones). They are plain
+ * counts, like the grid a `'view'` max is taken from (for a blurred style: cells the size of the blur, not blurred).
  *
  * Takes time and memory in proportion to the length of all paths at that zoom, in cells: cache the result.
  */

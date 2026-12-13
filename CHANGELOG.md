@@ -2,8 +2,17 @@
 
 ## Unreleased
 
+### Added
+
 - New style `'hexbin'`: a grid of pointy-top hexagons aligned to the map, sized by `styleOptions.hexSize` (from the
   center to a corner, default 8 px). Works with every `max` and `scale`.
+
+### Changed
+
+- `'smooth'` counts `max` in cells the size of `blur` instead of per pixel, so it shows the same paths in the same
+  colors as `'pixel'` and `'hexbin'`. Before, places where paths run side by side (busy roads) were drawn far too hot,
+  more so the further you zoomed in. A fixed `max: 20` now means "20 paths within about `blur` pixels", not "20 paths
+  through one pixel"; with `'auto'` and `{from: ...}`, colors get cooler. `{from: 'data'}` is also faster to compute.
 
 ## 0.1.0 &mdash; Dec 13, 2026
 

@@ -285,6 +285,25 @@ describe('smooth style', () => {
         expect(column(200, 80, 220)).toEqual(view);
     });
 
+    it('draws a band of parallel paths about as strong as the pixel style, not saturated', async () => {
+        // 12 paths 1 px apart, and elsewhere the same band twice, which sets the max: counted per pixel, it would be
+        // 4 and both bands would saturate
+        const band = Array.from({length: 12}, (_, i) => row(150 + i));
+        const busy = [...band, ...band].map((_, i) => row(50 + i % 12));
+        const layer = new PathHeatLayer([...band, ...busy], {minOpacity: 0, max: {from: 'view', percentile: 1}})
+            .addTo(map);
+        const smooth = Math.max(...column(200, 140, 175));
+        expect(Math.max(...column(200, 45, 70))).toBe(255);
+
+        layer.setOptions({style: 'pixel'});
+        await frame();
+        const pixel = Math.max(...column(200, 140, 175));
+        expect(pixel).toBeGreaterThan(0);
+        expect(smooth).toBeLessThan(255);
+        expect(smooth / pixel).toBeGreaterThan(0.8);
+        expect(smooth / pixel).toBeLessThan(1.4);
+    });
+
     it('keeps the center of a path with a width in meters', async () => {
         const layer = new PathHeatLayer([row(150)], {width: 6}).addTo(map);
         const pixels = column(200, 140, 160);

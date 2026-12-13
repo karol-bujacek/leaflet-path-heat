@@ -2,7 +2,7 @@ import type {LayerOptions} from 'leaflet';
 
 /** Options of the `smooth` style: blurred lines on a 1 px grid. */
 export interface SmoothStyleOptions {
-    /** How far a line spreads, in pixels: the reach of the whole blur. */
+    /** How far a line spreads, in pixels: the reach of the whole blur. Also the size of the cells `max` is counted in. */
     blur: number;
 }
 
@@ -43,7 +43,11 @@ export type HeatGradient = Record<number, string>;
  * - `'data'` keeps colors stable while panning. It is computed once per zoom level (again after the data changes),
  *   which takes longer the more cells the paths touch at that zoom.
  *
- * Both count paths before the `smooth` style blurs them, so they agree when the view shows all the data.
+ * The `smooth` style shows the paths within about `blur` pixels of each place, so for it `max` is counted in cells
+ * of `blur` pixels (aligned to the map, plain counts, not blurred): a fixed `max: 20` means 20 paths within about
+ * `blur` pixels. Without blur, it is counted per pixel.
+ *
+ * `'view'` and `'data'` count the same cells, so they agree when the view shows all the data.
  */
 export type HeatMax = number | 'auto' | {from: 'view' | 'data'; percentile?: number};
 

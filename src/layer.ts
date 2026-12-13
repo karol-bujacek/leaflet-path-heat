@@ -232,11 +232,12 @@ export class PathHeatLayer extends Layer<PathHeatResolvedOptions> {
 
         // projected points times scale are absolute pixels at _zoom
         const scale = map.getZoomScale(this._zoom, 0);
-        const grid = this._renderer.grid(input, {origin: this._origin, size: this._size, scale});
+        const view = {origin: this._origin, size: this._size, scale};
+        const grid = this._renderer.grid(input, view);
 
         const m = this._max;
         const max = typeof m === 'number' ? m :
-            m.from === 'view' ? viewMax(grid, m.percentile, this._viewMaxBuffers) :
+            m.from === 'view' ? viewMax(this._renderer.maxCounts(input, view), m.percentile, this._viewMaxBuffers) :
             sortedPercentile(this._dataCounts.get(this._zoom, () => this._renderer.dataCounts(input, scale)),
                 m.percentile);
 
