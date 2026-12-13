@@ -51,7 +51,11 @@ export type HeatGradient = Record<number, string>;
  */
 export type HeatMax = number | 'auto' | {from: 'view' | 'data'; percentile?: number};
 
-/** Maps a cell count (above 0) to the 0..1 range; the result is clamped to 0..1. */
+/**
+ * Maps a cell count (above 0) to the 0..1 range; the result is clamped to 0..1. It should rise with the count. The
+ * `smooth` style calls it with the blurred counts, which can be fractions of a path, and finds the count where a
+ * place starts at `minOpacity` by bisection, which assumes that the function rises.
+ */
 export type HeatScaleFunction = (count: number, max: number) => number;
 
 /**
@@ -69,8 +73,8 @@ export interface PathHeatSharedOptions extends LayerOptions {
     /** Color stops of the heatmap. */
     gradient?: HeatGradient;
     /**
-     * Opacity the heatmap starts at: the smallest value of a place that any path touches. The `smooth` style blurs
-     * after it, so its edges fade out below it.
+     * Opacity the heatmap starts at: the smallest value of a place that any path touches. The `smooth` style starts
+     * the center of a lone path at it, and its edges fade out below it.
      */
     minOpacity?: number;
     /** The count that maps to the end of the gradient. */

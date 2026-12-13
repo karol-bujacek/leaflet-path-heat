@@ -285,24 +285,45 @@ describe('smooth style', () => {
         expect(column(200, 80, 220)).toEqual(view);
     });
 
-    it('draws a band of parallel paths about as strong as the pixel style, not saturated', async () => {
-        // 12 paths 1 px apart, and elsewhere the same band twice, which sets the max: counted per pixel, it would be
-        // 4 and both bands would saturate
-        const band = Array.from({length: 12}, (_, i) => row(150 + i));
-        const busy = [...band, ...band].map((_, i) => row(50 + i % 12));
-        const layer = new PathHeatLayer([...band, ...busy], {minOpacity: 0, max: {from: 'view', percentile: 1}})
-            .addTo(map);
-        const smooth = Math.max(...column(200, 140, 175));
-        expect(Math.max(...column(200, 45, 70))).toBe(255);
+    it.each(['linear', 'sqrt'] as const)(
+        'draws a band of parallel paths about as strong as the pixel style, not saturated (%s)', async (scale) => {
+            // 12 paths 1 px apart, and elsewhere the same band twice, which sets the max: counted per pixel, it would
+            // be 4 and both bands would saturate; with sqrt applied before the blur, they would as well
+            const band = Array.from({length: 12}, (_, i) => row(150 + i));
+            const busy = [...band, ...band].map((_, i) => row(50 + i % 12));
+            const layer = new PathHeatLayer([...band, ...busy],
+                {minOpacity: 0, max: {from: 'view', percentile: 1}, scale}).addTo(map);
+            const smooth = Math.max(...column(200, 140, 175));
+            expect(Math.max(...column(200, 45, 70))).toBe(255);
 
-        layer.setOptions({style: 'pixel'});
-        await frame();
-        const pixel = Math.max(...column(200, 140, 175));
-        expect(pixel).toBeGreaterThan(0);
-        expect(smooth).toBeLessThan(255);
-        expect(smooth / pixel).toBeGreaterThan(0.8);
-        expect(smooth / pixel).toBeLessThan(1.4);
-    });
+            layer.setOptions({style: 'pixel'});
+            await frame();
+            const pixel = Math.max(...column(200, 140, 175));
+            expect(pixel).toBeGreaterThan(0);
+            expect(smooth).toBeLessThan(255);
+            expect(smooth / pixel).toBeGreaterThan(0.8);
+            expect(smooth / pixel).toBeLessThan(1.3);
+        });
+
+    const scales = {
+        linear: 'linear',
+        sqrt: 'sqrt',
+        log: 'log',
+        custom: (count: number, max: number) => (count / max) ** 2
+    } as const;
+    it.each(Object.entries(scales))(
+        'starts a single path at minOpacity and fades its edge out to 0 (%s scale)', (_name, scale) => {
+            // one path of a max of 100: below minOpacity on every scale
+            new PathHeatLayer([row(150)], {minOpacity: 0.3, max: 100, scale}).addTo(map);
+            const down = column(200, 150, 175);
+            expect(Math.abs(Math.max(...column(200, 145, 155)) - 0.3 * 255)).toBeLessThanOrEqual(3);
+            for (let i = 1; i < down.length; i++) expect(down[i]).toBeLessThanOrEqual(down[i - 1]);
+            let last = down.length - 1;
+            while (last > 0 && down[last] === 0) last--;
+            expect(last).toBeGreaterThan(3);
+            expect(last).toBeLessThan(12);
+            expect(down[last]).toBeLessThan(0.3 * 255 / 2);
+        });
 
     it('keeps the center of a path with a width in meters', async () => {
         const layer = new PathHeatLayer([row(150)], {width: 6}).addTo(map);

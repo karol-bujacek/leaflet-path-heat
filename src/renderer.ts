@@ -6,7 +6,8 @@
  */
 
 import {blurGrid, BlurBuffers, lineGain} from './blur.js';
-import {drawGrid, drawHexes, HexDrawBuffers, paintGrid} from './colorize.js';
+import {clampCounts, countAt, drawGrid, drawHexes, HexDrawBuffers, normalizeGrid, paintGrid,
+    type NormalizeOptions} from './colorize.js';
 import {computeGrid, GridBuffers, type Counts, type Grid, type GridPaths, type GridView} from './grid.js';
 import {computeHexGrid, type HexGrid} from './hexgrid.js';
 import {dataCounts, hexDataCounts} from './normalize.js';
@@ -36,11 +37,15 @@ export interface HeatRenderer {
      */
     maxCounts(input: RenderInput, view: GridView): Counts;
     /**
-     * Draws the grid of the last `grid` call on the canvas, after its counts were normalized to values
-     * (`normalizeGrid`). A style that blurs blurs the values first, not the counts, so that the edges fade out to 0,
-     * keeping the center of a single path `lineWidth` CSS pixels wide at its value (see `lineGain`).
+     * Normalizes the counts of the last `grid` call to values (`normalizeGrid`) and draws them on the canvas; the
+     * grid's counts are overwritten. A style that blurs blurs the counts first, clamped to the count that gives
+     * `minOpacity` and to `max` (`clampCounts`), and applies `scale` after the blur: the blur adds up paths, the
+     * edges fade out to 0, and the center of a single path `lineWidth` CSS pixels wide keeps its count (see
+     * `lineGain`).
      */
-    draw(ctx: CanvasRenderingContext2D, table: Uint8ClampedArray, lineWidth: number): void;
+    draw(
+        ctx: CanvasRenderingContext2D, table: Uint8ClampedArray, normalize: NormalizeOptions, lineWidth: number
+    ): void;
     /**
      * The counts of all cells the paths touch at `scale` (zoom-0 pixels times `scale` are absolute pixels), sorted:
      * the cells of `maxCounts`, for a `'data'` max.
@@ -117,19 +122,27 @@ class GridRenderer implements HeatRenderer {
         }, this.maxBuffers);
     }
 
-    draw(ctx: CanvasRenderingContext2D, table: Uint8ClampedArray, lineWidth: number): void {
-        const values = this.last;
-        if (!values) return;
-        const gain = this.blurValues(values, lineWidth);
-        this.image = paintGrid(values, table, this.image, gain);
+    draw(
+        ctx: CanvasRenderingContext2D, table: Uint8ClampedArray, normalize: NormalizeOptions, lineWidth: number
+    ): void {
+        const grid = this.last;
+        if (!grid) return;
+        if (Math.round(this.blur / grid.cellSize) > 0) {
+            const {max, scale, minOpacity} = normalize;
+            if (max > 0) clampCounts(grid, countAt(scale, max, minOpacity), max);
+            blurGrid(grid, this.blur, this.blurBuffers);
+            // no minOpacity: the blurred edges fade out below it, down to 0
+            normalizeGrid(grid, {max, scale, minOpacity: 0, gain: this.lineGain(grid, lineWidth)});
+        } else {
+            normalizeGrid(grid, normalize);
+        }
+        this.image = paintGrid(grid, table, this.image);
         this.scratch ??= document.createElement('canvas');
-        drawGrid(ctx, values, this.image, this.scratch);
+        drawGrid(ctx, grid, this.image, this.scratch);
     }
 
-    /** Blurs the values in place, if the style blurs, and returns the gain to multiply them by (1 without blur). */
-    private blurValues(values: Grid, lineWidth: number): number {
-        if (!(this.blur > 0)) return 1;
-        blurGrid(values, this.blur, this.blurBuffers);
+    /** The gain of the blur for the grid (see `lineGain`), reused while nothing it depends on changes. */
+    private lineGain(values: Grid, lineWidth: number): number {
         const last = this.gainFor;
         if (last[0] !== this.blur || last[1] !== lineWidth || last[2] !== values.cellSize) {
             this.gain = lineGain(this.blur, lineWidth, values.cellSize);
@@ -178,8 +191,10 @@ class HexRenderer implements HeatRenderer {
         return this.last ?? this.grid(input, view);
     }
 
-    draw(ctx: CanvasRenderingContext2D, table: Uint8ClampedArray): void {
-        if (this.last) drawHexes(ctx, this.last, table, this.drawBuffers);
+    draw(ctx: CanvasRenderingContext2D, table: Uint8ClampedArray, normalize: NormalizeOptions): void {
+        if (!this.last) return;
+        normalizeGrid(this.last, normalize);
+        drawHexes(ctx, this.last, table, this.drawBuffers);
     }
 
     dataCounts(input: RenderInput, scale: number): Float32Array {

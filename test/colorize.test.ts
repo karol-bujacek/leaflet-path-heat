@@ -1,7 +1,8 @@
 import {describe, expect, it} from 'vitest';
 import {blurGrid, lineGain} from '../src/blur.js';
 import {
-    drawGrid, drawHexes, gradientTable, HexDrawBuffers, normalizeGrid, paintGrid, type NormalizeOptions
+    clampCounts, countAt, drawGrid, drawHexes, gradientTable, HexDrawBuffers, normalizeGrid, paintGrid,
+    type NormalizeOptions
 } from '../src/colorize.js';
 import type {Grid} from '../src/grid.js';
 import {hexAt} from '../src/hex.js';
@@ -97,6 +98,57 @@ describe('normalizeGrid', () => {
     it('clamps minOpacity to 0..1', () => {
         expect(normalize([0, 5], {minOpacity: 2})).toEqual([0, 1]);
         expect(normalize([0, 5], {minOpacity: -1})).toEqual([0, 0.5]);
+    });
+});
+
+describe('countAt', () => {
+    it('inverts the built-in scales', () => {
+        for (const scale of ['linear', 'sqrt', 'log'] as const) {
+            for (const value of [0.05, 0.3, 0.9]) {
+                const count = countAt(scale, 40, value);
+                expect(count).toBeGreaterThan(0);
+                expect(count).toBeLessThan(40);
+                expect(normalize([count], {max: 40, scale})[0]).toBeCloseTo(value, 5);
+            }
+        }
+        expect(countAt('linear', 40, 0.25)).toBe(10);
+        expect(countAt('sqrt', 40, 0.5)).toBe(10);
+    });
+
+    it('finds the count of a rising custom scale by bisection', () => {
+        const scale = (count: number, max: number) => (count / max) ** 0.3;
+        const count = countAt(scale, 50, 0.4);
+        expect(scale(count, 50)).toBeGreaterThanOrEqual(0.4);
+        expect(scale(count, 50)).toBeCloseTo(0.4, 6);
+        // a step: the first count that reaches it
+        expect(countAt(c => (c >= 3 ? 1 : 0), 10, 0.5)).toBeCloseTo(3, 6);
+    });
+
+    it('is max when a custom scale stays below the value, and 0 for a value of 0 or no max', () => {
+        expect(countAt(() => 0.1, 10, 0.5)).toBe(10);
+        expect(countAt(() => NaN, 10, 0.5)).toBe(10);
+        expect(countAt('linear', 10, 0)).toBe(0);
+        expect(countAt('linear', 10, -1)).toBe(0);
+        expect(countAt('linear', 0, 0.5)).toBe(0);
+        expect(countAt('sqrt', 10, 1)).toBe(10);
+        expect(countAt('sqrt', 10, 2)).toBe(10);
+    });
+});
+
+describe('clampCounts', () => {
+    it('clamps counts above 0 to min..max and keeps 0 at 0', () => {
+        const grid = gridOf([0, 0.5, 2, 5, 12, -1, NaN]);
+        expect(clampCounts(grid, 2, 10)).toBe(grid);
+        expect(Array.from(grid.data)).toEqual([0, 2, 2, 5, 10, 0, 0]);
+    });
+});
+
+describe('normalizeGrid gain', () => {
+    it('multiplies the counts before the scale', () => {
+        const [v, zero] = normalize([4, 0], {scale: 'sqrt', max: 16, gain: 2});
+        expect(v).toBeCloseTo(Math.sqrt(0.5), 6);
+        expect(zero).toBe(0);
+        expect(normalize([1], {scale: 'log', max: 3, gain: 3})[0]).toBeCloseTo(1, 6);
     });
 });
 

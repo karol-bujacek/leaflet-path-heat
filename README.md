@@ -125,7 +125,7 @@ paths that cross it. The counts are mapped to 0..1 by `max` and `scale`, start a
 | `width` | `number` | `2` | Width of a path, in `widthUnit`. `0` or more. |
 | `widthUnit` | `'px' \| 'm'` | `'px'` | Unit of `width`: screen pixels, or meters on the ground (paths grow wider as you zoom in). |
 | `gradient` | `{[stop: number]: string}` | `{0.4: 'blue', 0.6: 'cyan', 0.7: 'lime', 0.8: 'yellow', 1: 'red'}` | Color stops in the 0..1 range, any CSS colors. |
-| `minOpacity` | `number` | `0.05` | Opacity the heatmap starts at: the value of the quietest place that any path touches. The `smooth` style blurs after it, so its edges fade out below it. |
+| `minOpacity` | `number` | `0.05` | Opacity the heatmap starts at: the value of the quietest place that any path touches. The `smooth` style starts the center of a lone path at it, and its edges fade out below it. |
 | `max` | `number \| 'auto' \| {from: 'view' \| 'data', percentile?: number}` | `'auto'` | The count that maps to the end of the gradient; see [max](#max). |
 | `scale` | `'linear' \| 'sqrt' \| 'log' \| (count, max) => number` | `'linear'` | How a count is mapped to 0..1; see [scale](#scale). |
 | `pane` | `string` | `'overlayPane'` | Map pane the canvas is added to (from Leaflet's `Layer`). |
@@ -165,6 +165,12 @@ a few very busy cells from making everything else faint.
 - `'sqrt'`: `√(count / max)`, brings out the places with few paths.
 - `'log'`: `log(1 + count) / log(1 + max)`, more so.
 - A function `(count, max) => number`, called for every cell with a count above 0. The result is clamped to 0..1.
+  It should rise with the count.
+
+The `smooth` style applies `scale` after the blur, to the blurred counts (which can be fractions of a path), so that
+the blur adds up paths and `'sqrt'` or `'log'` look like they do in the other styles. Before the blur, it raises the
+counts to the one where `scale` reaches `minOpacity` (found by bisection for a function, which is where it needs to
+rise) and lowers them to `max`.
 
 ### Methods
 

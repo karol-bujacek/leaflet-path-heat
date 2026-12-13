@@ -4,7 +4,7 @@
 
 import {DomUtil, Layer, Point, Util, version, type LatLngBounds, type LayerOptions, type MapListeners,
     type ZoomAnimEvent} from 'leaflet';
-import {gradientTable, normalizeGrid} from './colorize.js';
+import {gradientTable} from './colorize.js';
 import {DataCountsCache, resolveMax, sortedPercentile, viewMax, ViewMaxBuffers,
     type ResolvedMax} from './normalize.js';
 import {defaultStyle, mergeStyle, sharedDefaults, styleDefaults, type PathHeatLayerOptions,
@@ -233,7 +233,7 @@ export class PathHeatLayer extends Layer<PathHeatResolvedOptions> {
         // projected points times scale are absolute pixels at _zoom
         const scale = map.getZoomScale(this._zoom, 0);
         const view = {origin: this._origin, size: this._size, scale};
-        const grid = this._renderer.grid(input, view);
+        this._renderer.grid(input, view);
 
         const m = this._max;
         const max = typeof m === 'number' ? m :
@@ -241,8 +241,6 @@ export class PathHeatLayer extends Layer<PathHeatResolvedOptions> {
             sortedPercentile(this._dataCounts.get(this._zoom, () => this._renderer.dataCounts(input, scale)),
                 m.percentile);
 
-        // normalized before a blurred style blurs, so that the blur fades the edges out to 0
-        normalizeGrid(grid, {max, scale: options.scale, minOpacity: options.minOpacity});
         this._table ??= gradientTable(options.gradient);
 
         const ctx = this._ctx;
@@ -250,7 +248,8 @@ export class PathHeatLayer extends Layer<PathHeatResolvedOptions> {
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-        this._renderer.draw(ctx, this._table, this._lineWidth());
+        this._renderer.draw(ctx, this._table, {max, scale: options.scale, minOpacity: options.minOpacity},
+            this._lineWidth());
     }
 
     /** The width of a path in CSS pixels; for a width in meters, at the center of the view the canvas is drawn for. */

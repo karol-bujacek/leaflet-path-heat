@@ -3,8 +3,8 @@
 
 /**
  * Colorizing: a density grid normalized with `max` and `scale` to values, the values painted into an image colored
- * by the gradient, and the image drawn on the map's canvas. A blurred style blurs the values between the two steps,
- * so that its edges fade out.
+ * by the gradient, and the image drawn on the map's canvas. A blurred style clamps the counts (`clampCounts`) and
+ * blurs them before it normalizes, so that its edges fade out and the blur adds up path counts, not values.
  */
 
 import type {Counts, Grid} from './grid.js';
@@ -41,11 +41,14 @@ export interface NormalizeOptions {
     scale: HeatScale;
     /** The smallest value of a count above 0 (cells with count 0 stay 0). */
     minOpacity: number;
+    /** Each count is multiplied by it before `scale` (see `lineGain`); 1 if not set. */
+    gain?: number;
 }
 
 /**
  * Normalizes the counts of the grid to values in 0..1, in place (its `data` is overwritten), and returns it. A cell
- * with count `c > 0` gets `scale(c, max)` clamped to `minOpacity`..1 (see `HeatScale`); a cell with count 0 stays 0.
+ * with count `c > 0` gets `scale(c * gain, max)` clamped to `minOpacity`..1 (see `HeatScale`); a cell with count 0
+ * stays 0.
  */
 export function normalizeGrid<G extends Counts>(grid: G, options: NormalizeOptions): G {
     const data = grid.data;
@@ -59,9 +62,10 @@ export function normalizeGrid<G extends Counts>(grid: G, options: NormalizeOptio
     const custom = kind === 4 ? scale as (count: number, max: number) => number : undefined;
     const invMax = 1 / max;
     const invLogMax = 1 / Math.log1p(max);
+    const gain = options.gain ?? 1;
 
     for (let i = 0, n = grid.cols * grid.rows; i < n; i++) {
-        const c = data[i];
+        const c = data[i] * gain;
         if (!(c > 0)) {
             data[i] = 0;
             continue;
@@ -84,10 +88,51 @@ export function normalizeGrid<G extends Counts>(grid: G, options: NormalizeOptio
 }
 
 /**
- * Paints a grid of values (from `normalizeGrid`, maybe blurred) into an image of `cols` x `rows` pixels, one per
- * cell. A cell's value is multiplied by `gain` (see `lineGain`) and clamped to 0..1, giving `v`; the cell gets the
- * gradient's color at `v` and the opacity `v` times the color's own opacity, with no minimum: cells at 0 are
- * transparent and small values fade out.
+ * The count that `scale` maps to `value` (0..1) with this `max`: the count where a place starts at `value`. For a
+ * custom function it is found by bisection in 0..max, assuming the function rises; `max` if the function stays below
+ * `value` up to `max`. 0 for a value of 0 or less and when `max` is not positive.
+ */
+export function countAt(scale: HeatScale, max: number, value: number): number {
+    if (!(value > 0) || !(max > 0)) return 0;
+    if (value >= 1) return max;
+    switch (scale) {
+    case 'linear': return value * max;
+    case 'sqrt': return value * value * max;
+    case 'log': return Math.expm1(value * Math.log1p(max));
+    }
+    if (typeof scale !== 'function') throw new Error(`Unknown scale: ${String(scale)}`);
+    if (!(scale(max, max) >= value)) return max;
+    // the smallest count that reaches the value, to a precision far below a path's weight
+    let lo = 0;
+    let hi = max;
+    for (let i = 0; i < 40; i++) {
+        const mid = (lo + hi) / 2;
+        if (scale(mid, max) >= value) hi = mid;
+        else lo = mid;
+    }
+    return hi;
+}
+
+/**
+ * Clamps the counts above 0 to `min`..`max`, in place; counts of 0 stay 0. A blurred style does it before blurring
+ * the counts: with `min` from `countAt(scale, max, minOpacity)`, the center of a single path starts at `minOpacity`,
+ * and a very busy cell doesn't spread more than `max` around.
+ */
+export function clampCounts<G extends Counts>(grid: G, min: number, max: number): G {
+    const data = grid.data;
+    for (let i = 0, n = grid.cols * grid.rows; i < n; i++) {
+        const c = data[i];
+        if (!(c > 0)) data[i] = 0;
+        else if (c < min) data[i] = min;
+        else if (c > max) data[i] = max;
+    }
+    return grid;
+}
+
+/**
+ * Paints a grid of values (from `normalizeGrid`) into an image of `cols` x `rows` pixels, one per cell. A cell's
+ * value is multiplied by `gain` and clamped to 0..1, giving `v`; the cell gets the gradient's color at `v` and the
+ * opacity `v` times the color's own opacity, with no minimum: cells at 0 are transparent and small values fade out.
  *
  * Reuses `image` if it has the grid's size.
  */

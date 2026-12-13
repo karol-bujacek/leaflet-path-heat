@@ -13,6 +13,10 @@
   colors as `'pixel'` and `'hexbin'`. Before, places where paths run side by side (busy roads) were drawn far too hot,
   more so the further you zoomed in. A fixed `max: 20` now means "20 paths within about `blur` pixels", not "20 paths
   through one pixel"; with `'auto'` and `{from: ...}`, colors get cooler. `{from: 'data'}` is also faster to compute.
+- `'smooth'` blurs the path counts and applies `scale` after the blur, not before. With `'sqrt'` and `'log'`, busy
+  roads are no longer drawn far hotter than in the other styles, and `minOpacity` no longer adds up where quiet paths
+  run close together. A custom `scale` function is now called with blurred counts, which can be fractions, and should
+  rise with the count.
 
 ## 0.1.0 &mdash; Dec 13, 2026
 
