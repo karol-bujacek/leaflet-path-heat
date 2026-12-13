@@ -22,6 +22,8 @@ create({style: 'smooth', styleOptions: {blur: 4}});
 create({style: 'pixel'});
 create({style: 'pixel', styleOptions: {cellSize: 16}});
 create({style: 'pixel', styleOptions: {}});
+create({style: 'hexbin'});
+create({style: 'hexbin', styleOptions: {hexSize: 10}});
 create({styleOptions: {blur: 4}}); // no style: smooth
 
 // options of another style
@@ -31,6 +33,10 @@ create({style: 'pixel', styleOptions: {blur: 4}});
 create({style: 'smooth', styleOptions: {cellSize: 4}});
 // @ts-expect-error no style means smooth, and cellSize is a pixel option
 create({styleOptions: {cellSize: 4}});
+// @ts-expect-error cellSize is a pixel option
+create({style: 'hexbin', styleOptions: {cellSize: 4}});
+// @ts-expect-error hexSize is a hexbin option
+create({style: 'pixel', styleOptions: {hexSize: 4}});
 // @ts-expect-error unknown style
 create({style: 'hexagons'});
 // @ts-expect-error wrong type of a style option
@@ -56,6 +62,8 @@ update({style: 'pixel'});
 update({style: 'pixel', styleOptions: {cellSize: 4}});
 update({styleOptions: {cellSize: 4}}); // merged into the current style, unknown here
 update({styleOptions: {blur: 2}});
+update({style: 'hexbin', styleOptions: {hexSize: 6}});
+update({styleOptions: {hexSize: 6}});
 // @ts-expect-error blur is a smooth option
 update({style: 'pixel', styleOptions: {blur: 4}});
 // @ts-expect-error unknown style option

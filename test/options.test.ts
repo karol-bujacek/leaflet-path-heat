@@ -9,6 +9,7 @@ describe('mergeStyle', () => {
 
         it('uses the defaults of the given style', () => {
             expect(mergeStyle(undefined, {style: 'pixel'})).toEqual({style: 'pixel', styleOptions: {cellSize: 8}});
+            expect(mergeStyle(undefined, {style: 'hexbin'})).toEqual({style: 'hexbin', styleOptions: {hexSize: 8}});
         });
 
         it('merges the given style options into the defaults', () => {
@@ -25,6 +26,8 @@ describe('mergeStyle', () => {
         it('switches to the defaults of a new style given without style options', () => {
             expect(mergeStyle(smooth, {style: 'pixel'})).toEqual({style: 'pixel', styleOptions: {cellSize: 8}});
             expect(mergeStyle(pixel, {style: 'smooth'})).toEqual({style: 'smooth', styleOptions: {blur: 8}});
+            expect(mergeStyle(pixel, {style: 'hexbin', styleOptions: {hexSize: 12}}))
+                .toEqual({style: 'hexbin', styleOptions: {hexSize: 12}});
         });
 
         it('merges style options given with a new style into its defaults', () => {
@@ -57,7 +60,7 @@ describe('mergeStyle', () => {
             mergeStyle(current, {styleOptions: {cellSize: 4}});
             mergeStyle(undefined, {style: 'smooth', styleOptions: {blur: 1}});
             expect(current).toEqual({style: 'pixel', styleOptions: {cellSize: 16}});
-            expect(styleDefaults).toEqual({smooth: {blur: 8}, pixel: {cellSize: 8}});
+            expect(styleDefaults).toEqual({smooth: {blur: 8}, pixel: {cellSize: 8}, hexbin: {hexSize: 8}});
         });
     });
 

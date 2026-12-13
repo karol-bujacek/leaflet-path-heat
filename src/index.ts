@@ -6,6 +6,7 @@ export type {
     HeatScale,
     HeatScaleFunction,
     HeatStyle,
+    HexbinStyleOptions,
     PathHeatLayerOptions,
     PathHeatOptionsUpdate,
     PathHeatSharedOptions,

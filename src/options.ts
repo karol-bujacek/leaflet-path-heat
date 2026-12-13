@@ -12,6 +12,12 @@ export interface PixelStyleOptions {
     cellSize: number;
 }
 
+/** Options of the `hexbin` style: a grid of pointy-top hexagons, no blur. */
+export interface HexbinStyleOptions {
+    /** Hexagon size in pixels: the distance from its center to each corner. */
+    hexSize: number;
+}
+
 /**
  * The options of each style, by style name. A new style is a new key here: the `style` union and the
  * `styleOptions` that go with it follow from this map.
@@ -19,9 +25,10 @@ export interface PixelStyleOptions {
 export interface StyleOptionsMap {
     smooth: SmoothStyleOptions;
     pixel: PixelStyleOptions;
+    hexbin: HexbinStyleOptions;
 }
 
-/** The name of a style: `'smooth'` or `'pixel'`. */
+/** The name of a style: `'smooth'`, `'pixel'` or `'hexbin'`. */
 export type HeatStyle = keyof StyleOptionsMap;
 
 /** Color stops in the 0..1 range, e.g. `{0.4: 'blue', 0.65: 'lime', 1: 'red'}`. */
@@ -97,7 +104,8 @@ export type PathHeatOptionsUpdate = PathHeatSharedOptions & (
 /** Default options of each style. */
 export const styleDefaults: {readonly [S in HeatStyle]: Readonly<StyleOptionsMap[S]>} = {
     smooth: {blur: 8},
-    pixel: {cellSize: 8}
+    pixel: {cellSize: 8},
+    hexbin: {hexSize: 8}
 };
 
 /** Default values of the shared options. */

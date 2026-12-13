@@ -116,6 +116,9 @@ export function rendererFor(style: ResolvedStyle, current?: HeatRenderer): HeatR
         check('cellSize', cellSize, true);
         blur = 0;
         break;
+    case 'hexbin':
+        check('hexSize', style.styleOptions.hexSize, true);
+        throw new Error('The hexbin style is not drawn yet');
     }
 
     if (current instanceof GridRenderer) {
