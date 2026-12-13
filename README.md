@@ -4,8 +4,6 @@ A [Leaflet](https://leafletjs.com) layer that draws a heatmap from paths (GPS tr
 through a place, the more visible it is. A path counts once in each place it crosses, however many of its points lie
 there, so slow and fast tracks weigh the same. Works with Leaflet 1.9 and 2.0.
 
-> Work in progress: not published on npm yet.
-
 [![CI](https://github.com/karol-bujacek/leaflet-path-heat/actions/workflows/ci.yml/badge.svg)](https://github.com/karol-bujacek/leaflet-path-heat/actions)
 
 ## Demo
