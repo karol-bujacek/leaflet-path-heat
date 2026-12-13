@@ -40,7 +40,7 @@ With Leaflet 2.0, map `leaflet` in an import map and import the plugin's ES modu
 </script>
 <script type="module">
     import {LeafletMap, TileLayer} from 'leaflet';
-    import {PathHeatLayer} from 'https://cdn.jsdelivr.net/npm/leaflet-path-heat@0.1.0/dist/leaflet-path-heat.js';
+    import {PathHeatLayer} from 'https://cdn.jsdelivr.net/npm/leaflet-path-heat@0.2.0/dist/leaflet-path-heat.js';
 </script>
 ```
 
@@ -57,7 +57,7 @@ Leaflet 1.9's `leaflet.js` or Leaflet 2.0's `leaflet-global.js`:
 
 ```html
 <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/leaflet-path-heat@0.1.0/dist/leaflet-path-heat-global.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet-path-heat@0.2.0/dist/leaflet-path-heat-global.js"></script>
 <script>
     const heat = new L.PathHeatLayer(tracks).addTo(map);
 </script>
