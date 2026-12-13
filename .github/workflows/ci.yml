@@ -1,0 +1,23 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+      # vitest runs the tests in the Chrome that GitHub runners come with (see vitest.config.js), so there is no
+      # Playwright browser to install
+      - run: npm test
+      - run: npm run build

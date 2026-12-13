@@ -1,0 +1,42 @@
+name: Publish
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write # for the GitHub release
+  id-token: write # for npm trusted publishing
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - run: npm ci
+      # before publishing, so that a version missing from the changelog stops the release
+      - name: Take the release notes from the changelog
+        run: |
+          awk -v v="${GITHUB_REF_NAME#v}" '/^## /{p = $0 == "## " v || index($0, "## " v " ") == 1; next} p' \
+            CHANGELOG.md | perl -0pe 's/\n  (?=\S)/ /g' > "$RUNNER_TEMP/notes.md"
+          if ! grep -q '[^[:space:]]' "$RUNNER_TEMP/notes.md"; then
+            echo "::error::No notes for ${GITHUB_REF_NAME#v} in CHANGELOG.md"
+            exit 1
+          fi
+      # stages the package (built by prepublishOnly) on npm; it goes public once approved with 2FA. Skipped when the
+      # version is already on npm, e.g. when it was published by hand.
+      - name: Stage the package on npm
+        run: |
+          if npm view "$(node -p 'require("./package.json").name')@${GITHUB_REF_NAME#v}" version | grep -q .; then
+            echo "${GITHUB_REF_NAME#v} is already on npm, skipping"
+          else
+            npm stage publish
+          fi
+      - name: Create a GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/notes.md"
