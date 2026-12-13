@@ -1,7 +1,9 @@
 import {describe, expect, it} from 'vitest';
 import {computeGrid, type Grid, type GridPaths} from '../src/grid.js';
+import {computeHexGrid} from '../src/hexgrid.js';
 import {
-    dataCounts, DataCountsCache, resolveMax, sortedPercentile, viewMax, ViewMaxBuffers, type DataCountsOptions
+    dataCounts, DataCountsCache, hexDataCounts, resolveMax, sortedPercentile, viewMax, ViewMaxBuffers,
+    type DataCountsOptions, type HexDataCountsOptions
 } from '../src/normalize.js';
 
 type Points = [number, number][];
@@ -226,6 +228,89 @@ describe('dataCounts', () => {
         const opts = {scale: 1, cellSize: 1, width: 2};
         const g = computeGrid(paths, {origin: {x: -400, y: -400}, size: {x: 800, y: 800}, scale: 1}, opts);
         const counts = dataCounts(paths, opts);
+        for (const p of [0.5, 0.9, 0.99, 1]) expect(sortedPercentile(counts, p)).toBe(viewMax(g, p));
+    });
+});
+
+/** The counts above 0 of a hexagon grid that covers all of the paths, sorted. */
+function countsInHexGrid(paths: GridPaths, options: HexDataCountsOptions, extent: number): Float32Array {
+    const g = computeHexGrid(paths, {origin: {x: -extent, y: -extent}, size: {x: 2 * extent, y: 2 * extent},
+        scale: options.scale}, options);
+    return sortedNonZero(g.data);
+}
+
+describe('hexDataCounts', () => {
+    const options: HexDataCountsOptions = {scale: 1, hexSize: 2, width: 0};
+
+    it('counts each path once per hexagon, with its weight', () => {
+        // a horizontal loop driven three times through the centers of hexagons 0..3 of row 0, and a shorter path
+        const w = 2 * Math.sqrt(3);
+        const loop: Points = [[0, 0], [3 * w, 0], [0, 0], [3 * w, 0], [0, 0]];
+        const counts = hexDataCounts(pathsOf([loop, {points: [[0, 0], [w, 0]], weight: 2.5}]), options);
+        expect(Array.from(counts)).toEqual([1, 1, 3.5, 3.5]);
+    });
+
+    it('has the counts of a hexagon grid that covers all paths', () => {
+        const rand = random(12);
+        for (const opts of [
+            {scale: 1, hexSize: 1, width: 0},
+            {scale: 1, hexSize: 1, width: 3},
+            {scale: 4, hexSize: 8, width: 2},
+            {scale: 4, hexSize: 3, width: 20},
+            {scale: 0.5, hexSize: 1, width: 5, pixelRatio: 2},
+            {scale: 2, hexSize: 3, width: 12}
+        ]) {
+            const paths = randomPaths(rand, 40, 15, 60, true);
+            expect(hexDataCounts(paths, opts)).toEqual(countsInHexGrid(paths, opts, 400));
+        }
+    });
+
+    it('takes the width in units of widthScale', () => {
+        const rand = random(6);
+        const paths = randomPaths(rand, 20, 10, 50);
+        const widthScale = Float32Array.from({length: paths.coords.length / 2}, () => 0.5 + rand());
+        const opts = {scale: 2, hexSize: 2, width: 6, widthScale};
+        expect(hexDataCounts(paths, opts)).toEqual(countsInHexGrid(paths, opts, 400));
+    });
+
+    it('works with negative and large coordinates', () => {
+        const near: Points = [[-1000.5, -20.5], [-990.5, -20.5]];
+        const far: Points = [[1e6, 1e6], [1e6 + 5, 1e6]];
+        // the counts of the views around each path
+        const around = (path: Points, x: number, y: number) => Array.from(computeHexGrid(pathsOf([path]),
+            {origin: {x: x - 50, y: y - 50}, size: {x: 100, y: 100}, scale: 1}, options).data).filter(v => v > 0);
+        const expected = [...around(near, -1000, -20), ...around(far, 1e6, 1e6)];
+        expect(expected.length).toBeGreaterThan(4);
+        expect(Array.from(hexDataCounts(pathsOf([near, far]), options))).toEqual(expected);
+    });
+
+    it('works when hexagon keys would not fit a number exactly', () => {
+        // a world of 256 zoom-0 pixels at zoom 22 with hexagons of 1 px: about 2^30 x 2^30 hexagons
+        const scale = 2 ** 22;
+        const opts = {scale, hexSize: 1, width: 0};
+        const a: Points = [[0.1, 0.1], [0.1 + 4 / scale, 0.1]];
+        const b: Points = [[255.9, 255.9], [255.9 + 4 / scale, 255.9]];
+        const one = hexDataCounts(pathsOf([a]), opts).length;
+        expect(one).toBeGreaterThan(1);
+        expect(Array.from(hexDataCounts(pathsOf([a, b, a]), opts))).toEqual(
+            [...new Array(hexDataCounts(pathsOf([b]), opts).length).fill(1), ...new Array(one).fill(2)]);
+    });
+
+    it('skips paths of fewer than two points and paths of weight 0', () => {
+        const paths = pathsOf([[[1, 1]], {points: [[0, 0], [5, 0]], weight: 0}]);
+        expect(hexDataCounts(paths, options).length).toBe(0);
+        expect(hexDataCounts(pathsOf([]), options).length).toBe(0);
+    });
+
+    it('throws on an invalid hexagon size', () => {
+        expect(() => hexDataCounts(pathsOf([[[0, 0], [1, 1]]]), {...options, hexSize: 0})).toThrow('hex size');
+    });
+
+    it('gives the same max as the view when the view covers all data', () => {
+        const paths = randomPaths(random(10), 60, 20, 80);
+        const opts = {scale: 1, hexSize: 3, width: 2};
+        const g = computeHexGrid(paths, {origin: {x: -400, y: -400}, size: {x: 800, y: 800}, scale: 1}, opts);
+        const counts = hexDataCounts(paths, opts);
         for (const p of [0.5, 0.9, 0.99, 1]) expect(sortedPercentile(counts, p)).toBe(viewMax(g, p));
     });
 });

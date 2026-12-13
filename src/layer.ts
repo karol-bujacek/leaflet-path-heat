@@ -4,7 +4,7 @@
 
 import {DomUtil, Layer, Point, Util, version, type LatLngBounds, type LayerOptions, type MapListeners,
     type ZoomAnimEvent} from 'leaflet';
-import {drawGrid, gradientTable, normalizeGrid, paintGrid} from './colorize.js';
+import {gradientTable, normalizeGrid} from './colorize.js';
 import {DataCountsCache, resolveMax, sortedPercentile, viewMax, ViewMaxBuffers,
     type ResolvedMax} from './normalize.js';
 import {defaultStyle, mergeStyle, sharedDefaults, styleDefaults, type PathHeatLayerOptions,
@@ -42,8 +42,6 @@ export class PathHeatLayer extends Layer<PathHeatResolvedOptions> {
     // created on the first onAdd
     private _canvas: HTMLCanvasElement | undefined;
     private _ctx!: CanvasRenderingContext2D;
-    private _scratch!: HTMLCanvasElement;
-    private _image: ImageData | undefined;
 
     // the canvas is drawn at _zoom with its corner at the _origin absolute pixel and covers _size CSS pixels, set on
     // each moveend and scaled from them during zooms; redraws before the next moveend draw the same way, to match the
@@ -186,7 +184,6 @@ export class PathHeatLayer extends Layer<PathHeatResolvedOptions> {
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('Canvas 2D is not supported');
         this._ctx = ctx;
-        this._scratch = document.createElement('canvas');
     }
 
     private _reset(): void {
@@ -243,18 +240,16 @@ export class PathHeatLayer extends Layer<PathHeatResolvedOptions> {
             sortedPercentile(this._dataCounts.get(this._zoom, () => this._renderer.dataCounts(input, scale)),
                 m.percentile);
 
-        // normalized before the blur, so that the blur fades the edges out to 0
+        // normalized before a blurred style blurs, so that the blur fades the edges out to 0
         normalizeGrid(grid, {max, scale: options.scale, minOpacity: options.minOpacity});
-        const gain = this._renderer.blurValues(grid, this._lineWidth());
         this._table ??= gradientTable(options.gradient);
-        this._image = paintGrid(grid, this._table, this._image, gain);
 
         const ctx = this._ctx;
         const canvas = this._canvas!;
         ctx.setTransform(1, 0, 0, 1, 0, 0);
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-        drawGrid(ctx, grid, this._image, this._scratch);
+        this._renderer.draw(ctx, this._table, this._lineWidth());
     }
 
     /** The width of a path in CSS pixels; for a width in meters, at the center of the view the canvas is drawn for. */

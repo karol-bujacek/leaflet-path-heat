@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- New style `'hexbin'`: a grid of pointy-top hexagons aligned to the map, sized by `styleOptions.hexSize` (from the
+  center to a corner, default 8 px). Works with every `max` and `scale`.
+
 ## 0.1.0 &mdash; Dec 13, 2026
 
 First release.

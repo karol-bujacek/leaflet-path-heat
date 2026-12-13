@@ -118,7 +118,11 @@ function readOptions() {
     const exponent = number('exponent');
     return {
         style,
-        styleOptions: style === 'smooth' ? {blur: number('blur')} : {cellSize: number('cellSize')},
+        styleOptions: {
+            smooth: {blur: number('blur')},
+            pixel: {cellSize: number('cellSize')},
+            hexbin: {hexSize: number('hexSize')}
+        }[style],
         width,
         widthUnit: input('widthUnit').value,
         gradient: gradients[gradientSelect.value],

@@ -120,7 +120,7 @@ paths that cross it. The counts are mapped to 0..1 by `max` and `scale`, start a
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `style` | `'smooth' \| 'pixel'` | `'smooth'` | `'smooth'`: blurred lines on a 1 px grid. `'pixel'`: a coarse grid of square cells, no blur. The cells are aligned to the map, so they don't shift while panning. |
+| `style` | `'smooth' \| 'pixel' \| 'hexbin'` | `'smooth'` | `'smooth'`: blurred lines on a 1 px grid. `'pixel'`: a coarse grid of square cells, no blur. `'hexbin'`: a grid of hexagons (pointy-top), no blur. The cells and hexagons are aligned to the map, so they don't shift while panning. |
 | `styleOptions` | object | see below | The options of the chosen style. |
 | `width` | `number` | `2` | Width of a path, in `widthUnit`. `0` or more. |
 | `widthUnit` | `'px' \| 'm'` | `'px'` | Unit of `width`: screen pixels, or meters on the ground (paths grow wider as you zoom in). |
@@ -137,6 +137,7 @@ paths that cross it. The counts are mapped to 0..1 by `max` and `scale`, start a
 |---|---|---|---|---|
 | `'smooth'` | `blur` | `number` | `8` | How far a line spreads, in pixels: the reach of the whole blur. |
 | `'pixel'` | `cellSize` | `number` | `8` | Cell size in pixels, above `0`. |
+| `'hexbin'` | `hexSize` | `number` | `8` | Hexagon size in pixels, above `0`: from its center to each corner. A hexagon is `√3 × hexSize` wide and `2 × hexSize` tall. |
 
 Style options left out come from that style's defaults: `{style: 'pixel'}` alone draws 8 px cells.
 
@@ -178,8 +179,8 @@ The methods of Leaflet's `Layer` (`addTo`, `remove`, …) work as usual. The lay
 
 The package exports the types of its options and data, for TypeScript: `PathHeatLayerOptions` (constructor),
 `PathHeatOptionsUpdate` (`setOptions`), `PathHeatResolvedOptions` (`layer.options`, with the defaults filled in),
-`HeatPath`, `PathLatLng`, `HeatStyle`, `SmoothStyleOptions`, `PixelStyleOptions`, `HeatGradient`, `HeatMax`,
-`HeatScale`, `HeatScaleFunction`. The type of `styleOptions` follows `style`, so `{style: 'pixel', styleOptions:
+`HeatPath`, `PathLatLng`, `HeatStyle`, `SmoothStyleOptions`, `PixelStyleOptions`, `HexbinStyleOptions`,
+`HeatGradient`, `HeatMax`, `HeatScale`, `HeatScaleFunction`. The type of `styleOptions` follows `style`, so `{style: 'pixel', styleOptions:
 {blur: 4}}` is a type error.
 
 ### Styling and accessibility

@@ -297,6 +297,103 @@ describe('smooth style', () => {
     });
 });
 
+describe('hexbin style', () => {
+    // alpha of the whole canvas
+    function alphas(): Uint8ClampedArray {
+        const data = getCanvas()!.getContext('2d')!.getImageData(0, 0, 400, 300).data;
+        return data.filter((_, i) => i % 4 === 3);
+    }
+
+    it('draws the hexagons a path touches, in one color', () => {
+        new PathHeatLayer([row(150)], {style: 'hexbin', styleOptions: {hexSize: 10}, minOpacity: 1}).addTo(map);
+        const down = column(200, 100, 200);
+        const touched = down.filter(a => a > 0);
+        // hexagons 20 px tall, the path through one or two rows of them
+        expect(touched.length).toBeGreaterThanOrEqual(12);
+        expect(touched.length).toBeLessThanOrEqual(40);
+        // inside the hexagons fully opaque; only the antialiased outer edges (two pixels each) are not
+        expect(touched.filter(a => a === 255).length).toBeGreaterThanOrEqual(touched.length - 4);
+        // away from the path, nothing
+        expect(alpha(200, 100)).toBe(0);
+        expect(alpha(200, 200)).toBe(0);
+    });
+
+    it('keeps the hexagons in place while panning', async () => {
+        new PathHeatLayer([row(150), [at(100, 0), at(300, 300)]], {style: 'hexbin', minOpacity: 1}).addTo(map);
+        const before = alphas();
+        const done = once('moveend');
+        map.panBy([7, 5], {animate: false});
+        await done;
+        const after = alphas();
+        // pixel x, y of the view before is pixel x - 7, y - 5 after, up to the antialiasing of the edges, which
+        // differs a bit with the position of the hexagons in the pixels (single pixels where corners meet)
+        let drawn = 0;
+        let off = 0;
+        for (let y = 5; y < 300; y++) {
+            for (let x = 7; x < 400; x++) {
+                const a = before[y * 400 + x];
+                if (a) drawn++;
+                if (Math.abs(after[(y - 5) * 400 + x - 7] - a) > 16) off++;
+            }
+        }
+        expect(drawn).toBeGreaterThan(5000);
+        expect(off).toBeLessThan(drawn / 500);
+    });
+
+    it('switches from and to the other styles', async () => {
+        const layer = new PathHeatLayer([row(150)], {style: 'pixel'}).addTo(map);
+        const pixel = alphas();
+
+        layer.setOptions({style: 'hexbin'});
+        expect(layer.options).toMatchObject({style: 'hexbin', styleOptions: {hexSize: 8}});
+        await frame();
+        const hexbin = alphas();
+        expect(hexbin).not.toEqual(pixel);
+
+        layer.setOptions({styleOptions: {hexSize: 16}});
+        await frame();
+        // bigger hexagons cover more
+        expect(alphas().filter(a => a > 0).length).toBeGreaterThan(hexbin.filter(a => a > 0).length);
+
+        layer.setOptions({style: 'pixel'});
+        await frame();
+        expect(alphas()).toEqual(pixel);
+    });
+
+    it('throws on an invalid hexSize and keeps drawing as before', async () => {
+        const layer = new PathHeatLayer([row(150)], {style: 'hexbin'}).addTo(map);
+        const before = alphas();
+        expect(() => layer.setOptions({styleOptions: {hexSize: 0}})).toThrow('hexSize');
+        expect(layer.options.styleOptions).toEqual({hexSize: 8});
+        layer.redraw();
+        await frame();
+        expect(alphas()).toEqual(before);
+    });
+
+    it('draws the same with the max from the view and from the data when the view shows all data', async () => {
+        const inside = (y: number): LatLngTuple[] => [at(50, y), at(350, y)];
+        const layer = new PathHeatLayer([inside(100), inside(100), inside(100), inside(200)],
+            {style: 'hexbin', minOpacity: 0}).addTo(map);
+        const view = alphas();
+        expect(Math.max(...view)).toBe(255);
+        // the path counted once has a third of the max
+        expect(alpha(200, 200)).toBeGreaterThan(70);
+        expect(alpha(200, 200)).toBeLessThan(100);
+
+        layer.setOptions({max: {from: 'data'}});
+        await frame();
+        expect(alphas()).toEqual(view);
+
+        // the data max of other hexagons, not the cached one
+        layer.setOptions({styleOptions: {hexSize: 20}});
+        await frame();
+        const data = alphas();
+        layer.setOptions({max: 'auto'});
+        await frame();
+        expect(alphas()).toEqual(data);
+    });
+});
+
 describe('moving the map', () => {
     it('redraws after a pan, also the paths that come into view', async () => {
         new PathHeatLayer([row(100), row(350)]).addTo(map);

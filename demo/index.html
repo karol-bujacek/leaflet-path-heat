@@ -116,6 +116,7 @@
             <select id="style">
                 <option value="smooth">smooth</option>
                 <option value="pixel">pixel</option>
+                <option value="hexbin">hexbin</option>
             </select>
         </div>
         <div class="row" data-style="smooth">
@@ -127,6 +128,11 @@
             <label for="cellSize">cellSize</label>
             <input type="range" id="cellSize" min="2" max="32" step="1" value="8">
             <output for="cellSize"></output>
+        </div>
+        <div class="row" data-style="hexbin">
+            <label for="hexSize">hexSize</label>
+            <input type="range" id="hexSize" min="2" max="32" step="1" value="8">
+            <output for="hexSize"></output>
         </div>
     </fieldset>
 

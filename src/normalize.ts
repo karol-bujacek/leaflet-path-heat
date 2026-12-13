@@ -3,7 +3,8 @@
  * on the main thread: a custom `scale` is a function, which can't be sent to a worker.
  */
 
-import {type GridPaths, type Grid, rasterize} from './grid.js';
+import {rasterize, type Counts, type GridPaths} from './grid.js';
+import {rasterizeHexes} from './hexgrid.js';
 import type {HeatMax} from './options.js';
 
 /** `max` with `'auto'` resolved: a fixed count, or where to take the percentile from. */
@@ -50,7 +51,7 @@ export class ViewMaxBuffers {
  * The percentile `p` (0..1) of the non-zero cells of the grid (exact); 0 if all cells are 0.
  * Takes O(cells) time on average: the values are not sorted, only the one at the rank is selected.
  */
-export function viewMax(grid: Grid, p: number, buffers = new ViewMaxBuffers()): number {
+export function viewMax(grid: Counts, p: number, buffers = new ViewMaxBuffers()): number {
     const data = grid.data;
     if (buffers.values.length < data.length) buffers.values = new Float32Array(data.length);
     const values = buffers.values;
@@ -122,9 +123,87 @@ export function dataCounts(paths: GridPaths, options: DataCountsOptions): Float3
     if (!(cell > 0)) throw new Error(`Invalid cell size: ${options.cellSize}`);
     const k = options.scale * pixelRatio / cell;
 
+    const bounds = pathBounds(paths, options.widthScale);
+    if (!bounds) return new Float32Array(0);
+
     // the bounds of all points, in cells, widened by the largest radius, so that every touched cell is >= 0
+    const pad = Math.ceil(widthRadius(bounds, options) / cell) + 1;
+    const offsetX = pad - Math.floor(bounds.minX * k);
+    const offsetY = pad - Math.floor(bounds.minY * k);
+    const stride = Math.ceil(bounds.maxX * k) + offsetX + pad + 1;
+    const height = Math.ceil(bounds.maxY * k) + offsetY + pad + 1;
+
+    return sparseCounts(stride, height, (startPath, mark, stamps) => {
+        rasterize(paths, {
+            scale: options.scale * pixelRatio,
+            pixelRatio,
+            cell,
+            offsetX,
+            offsetY,
+            cols: Infinity,
+            rows: Infinity,
+            width: options.width,
+            widthScale: options.widthScale
+        }, startPath, mark, stamps);
+    });
+}
+
+/** What `hexDataCounts` needs to know about the hexagons: the same as for the hexagons that are drawn. */
+export interface HexDataCountsOptions extends Omit<DataCountsOptions, 'cellSize'> {
+    /** Hexagon size (center to corner), in CSS pixels. */
+    hexSize: number;
+}
+
+/**
+ * The counts of all hexagons that any path touches at the given zoom (`scale`), sorted from the smallest: like
+ * `dataCounts`, for the hexagons of `computeHexGrid`.
+ */
+export function hexDataCounts(paths: GridPaths, options: HexDataCountsOptions): Float32Array {
+    const pixelRatio = options.pixelRatio ?? 1;
+    const size = options.hexSize * pixelRatio;
+    if (!(size > 0)) throw new Error(`Invalid hex size: ${options.hexSize}`);
+    const k = options.scale * pixelRatio;
+    const w = Math.sqrt(3) * size;
+    const h = 1.5 * size;
+
+    const bounds = pathBounds(paths, options.widthScale);
+    if (!bounds) return new Float32Array(0);
+
+    // hexagons as rows and columns like in HexGrid: row r, column q + floor(r / 2); every touched hexagon has its
+    // center within the radius plus its size of a point, so within these bounds
+    const pad = widthRadius(bounds, options) + 2 * size;
+    const r0 = Math.floor((bounds.minY * k - pad) / h) - 1;
+    const c0 = Math.floor((bounds.minX * k - pad) / w) - 1;
+    const stride = Math.ceil((bounds.maxX * k + pad) / w) - c0 + 2;
+    const height = Math.ceil((bounds.maxY * k + pad) / h) - r0 + 2;
+
+    return sparseCounts(stride, height, (startPath, mark, stamps) => {
+        rasterizeHexes(paths, {
+            scale: k,
+            pixelRatio,
+            size,
+            minX: -Infinity,
+            minY: -Infinity,
+            maxX: Infinity,
+            maxY: Infinity,
+            width: options.width,
+            widthScale: options.widthScale
+        }, startPath, (q, r) => mark(q + Math.floor(r / 2) - c0, r - r0), stamps);
+    });
+}
+
+interface PathBounds {
+    minX: number;
+    minY: number;
+    maxX: number;
+    maxY: number;
+    /** The largest item of `widthScale` (0 without it). */
+    maxWidthScale: number;
+}
+
+/** The bounds of all points, in zoom-0 pixels; undefined if there are none. */
+function pathBounds(paths: GridPaths, widthScale: ArrayLike<number> | undefined): PathBounds | undefined {
     const {coords, offsets} = paths;
-    const widthScale = options.widthScale;
     const pointCount = offsets[paths.pathCount] ?? 0;
     let minX = Infinity;
     let minY = Infinity;
@@ -140,16 +219,27 @@ export function dataCounts(paths: GridPaths, options: DataCountsOptions): Float3
         if (y > maxY) maxY = y;
         if (widthScale && widthScale[j] > maxWidthScale) maxWidthScale = widthScale[j];
     }
-    if (!(maxX >= minX)) return new Float32Array(0);
+    return maxX >= minX ? {minX, minY, maxX, maxY, maxWidthScale} : undefined;
+}
 
-    const radius = (widthScale ?
-        options.width * maxWidthScale * options.scale * pixelRatio :
-        options.width * pixelRatio) / cell / 2;
-    const pad = Math.ceil(radius) + 1;
-    const offsetX = pad - Math.floor(minX * k);
-    const offsetY = pad - Math.floor(minY * k);
-    const stride = Math.ceil(maxX * k) + offsetX + pad + 1;
-    const height = Math.ceil(maxY * k) + offsetY + pad + 1;
+/** Half the largest width of a path, in device pixels. */
+function widthRadius(bounds: PathBounds, options: Omit<DataCountsOptions, 'cellSize'>): number {
+    const pixelRatio = options.pixelRatio ?? 1;
+    return (options.widthScale ?
+        options.width * bounds.maxWidthScale * options.scale * pixelRatio :
+        options.width * pixelRatio) / 2;
+}
+
+type SparseRun = (
+    startPath: (stamp: number, weight: number) => void, mark: (col: number, row: number) => void,
+    stamps: {stamp: number}
+) => void;
+
+/**
+ * Counts each path once per cell it marks, with its weight, keeping only the marked cells, and returns the counts
+ * sorted. `run` visits the paths like `rasterize`, marking cells in `0..stride` x `0..height`.
+ */
+function sparseCounts(stride: number, height: number, run: SparseRun): Float32Array {
     // numbers as keys while they stay exact, otherwise strings (only for huge data at a very high zoom)
     const numericKeys = stride * height <= Number.MAX_SAFE_INTEGER;
 
@@ -160,17 +250,7 @@ export function dataCounts(paths: GridPaths, options: DataCountsOptions): Float3
     let stamp = 0;
     let weight = 0;
 
-    rasterize(paths, {
-        scale: options.scale * pixelRatio,
-        pixelRatio,
-        cell,
-        offsetX,
-        offsetY,
-        cols: Infinity,
-        rows: Infinity,
-        width: options.width,
-        widthScale
-    }, (pathStamp, pathWeight) => {
+    run((pathStamp, pathWeight) => {
         stamp = pathStamp;
         weight = pathWeight;
     }, (col, row) => {
@@ -202,7 +282,7 @@ const CACHED_ZOOMS = 8;
 
 /**
  * Keeps the `dataCounts` of the last few zoom levels. Clear it when the data changes, or an option that changes the
- * cells (style, cell size, width) does.
+ * cells (style, cell or hexagon size, width) does.
  */
 export class DataCountsCache {
     private readonly counts = new Map<number, Float32Array>();

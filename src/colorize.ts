@@ -7,7 +7,8 @@
  * so that its edges fade out.
  */
 
-import type {Grid} from './grid.js';
+import type {Counts, Grid} from './grid.js';
+import type {HexGrid} from './hexgrid.js';
 import type {HeatGradient, HeatScale} from './options.js';
 
 /**
@@ -46,7 +47,7 @@ export interface NormalizeOptions {
  * Normalizes the counts of the grid to values in 0..1, in place (its `data` is overwritten), and returns it. A cell
  * with count `c > 0` gets `scale(c, max)` clamped to `minOpacity`..1 (see `HeatScale`); a cell with count 0 stays 0.
  */
-export function normalizeGrid(grid: Grid, options: NormalizeOptions): Grid {
+export function normalizeGrid<G extends Counts>(grid: G, options: NormalizeOptions): G {
     const data = grid.data;
     const {max, scale} = options;
     const minOpacity = Math.min(1, Math.max(0, options.minOpacity));
@@ -90,7 +91,7 @@ export function normalizeGrid(grid: Grid, options: NormalizeOptions): Grid {
  *
  * Reuses `image` if it has the grid's size.
  */
-export function paintGrid(grid: Grid, table: Uint8ClampedArray, image?: ImageData, gain = 1): ImageData {
+export function paintGrid(grid: Counts, table: Uint8ClampedArray, image?: ImageData, gain = 1): ImageData {
     const {cols, rows, data} = grid;
     const out = image && image.width === cols && image.height === rows ? image : new ImageData(cols || 1, rows || 1);
     const pixels = out.data;
@@ -133,4 +134,82 @@ export function drawGrid(
     ctx.drawImage(scratch, 0, 0, grid.cols, grid.rows,
         grid.x, grid.y, grid.cols * grid.cellSize, grid.rows * grid.cellSize);
     ctx.imageSmoothingEnabled = smoothing;
+}
+
+/** Buffers kept between calls of `drawHexes`, so that redraws don't allocate. */
+export class HexDrawBuffers {
+    /** The hexagons sorted by color: the items of `data` of each color, from color 1 up (color 0 is not drawn). */
+    order = new Uint32Array(0);
+    /** Where the hexagons of each color are in `order`; 257 items. */
+    starts = new Uint32Array(257);
+}
+
+const SQRT3 = Math.sqrt(3);
+
+/**
+ * Draws a grid of hexagons with values (from `normalizeGrid`) on the canvas, each hexagon filled with the color and
+ * opacity `paintGrid` gives a cell of that value (gain 1). Hexagons of the same color are filled as one path, so that
+ * no seams show between them. The edges are antialiased; between hexagons of different colors that leaves a faint
+ * seam.
+ */
+export function drawHexes(
+    ctx: CanvasRenderingContext2D, grid: HexGrid, table: Uint8ClampedArray, buffers = new HexDrawBuffers()
+): void {
+    const {data, cols, rows} = grid;
+    const n = cols * rows;
+    if (buffers.order.length < n) buffers.order = new Uint32Array(n);
+    const {order, starts} = buffers;
+
+    // counting sort by color; color 0 (transparent) is left out
+    starts.fill(0);
+    for (let i = 0; i < n; i++) {
+        const c = colorIndex(data[i]);
+        if (c > 0) starts[c + 1]++;
+    }
+    for (let c = 1; c <= 256; c++) starts[c] += starts[c - 1];
+    for (let i = 0; i < n; i++) {
+        const c = colorIndex(data[i]);
+        if (c > 0) order[starts[c]++] = i;
+    }
+    // starts[c] is now where color c ends, and so where color c + 1 starts (starts[0] = 0)
+
+    // Corners lie on a lattice of half a hexagon's width by half its size. Each corner is computed from its integer
+    // lattice indices, so that a corner the hexagons share has exactly the same coordinates in each of them: then
+    // their shared edges cancel out, without pinholes in the fill.
+    const size = grid.hexSize;
+    const halfW = SQRT3 * size / 2;
+    const halfH = size / 2;
+    const {x, y} = grid;
+    for (let c = 1; c <= 255; c++) {
+        const start = starts[c - 1];
+        const end = starts[c];
+        // the opacity of paintGrid, for the value of the color
+        const alpha = table[4 * c + 3] / 255 * c / 255;
+        if (end === start || !(alpha > 0)) continue;
+
+        ctx.beginPath();
+        for (let k = start; k < end; k++) {
+            const i = order[k];
+            const row = Math.floor(i / cols);
+            // the center, in lattice units
+            const cx = 2 * (i - row * cols) + ((grid.r0 + row) & 1);
+            const cy = 3 * row;
+            // clockwise from the top corner, as HEX_CORNERS
+            ctx.moveTo(x + cx * halfW, y + (cy - 2) * halfH);
+            ctx.lineTo(x + (cx + 1) * halfW, y + (cy - 1) * halfH);
+            ctx.lineTo(x + (cx + 1) * halfW, y + (cy + 1) * halfH);
+            ctx.lineTo(x + cx * halfW, y + (cy + 2) * halfH);
+            ctx.lineTo(x + (cx - 1) * halfW, y + (cy + 1) * halfH);
+            ctx.lineTo(x + (cx - 1) * halfW, y + (cy - 1) * halfH);
+            ctx.closePath();
+        }
+        ctx.fillStyle = `rgb(${table[4 * c]} ${table[4 * c + 1]} ${table[4 * c + 2]} / ${alpha})`;
+        ctx.fill();
+    }
+}
+
+/** The color of a value in the gradient table, as in `paintGrid`: 0 (transparent) up to 255. */
+function colorIndex(v: number): number {
+    if (!(v > 0)) return 0;
+    return v >= 1 ? 255 : Math.round(v * 255);
 }

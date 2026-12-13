@@ -1,7 +1,11 @@
 import {describe, expect, it} from 'vitest';
 import {blurGrid, lineGain} from '../src/blur.js';
-import {drawGrid, gradientTable, normalizeGrid, paintGrid, type NormalizeOptions} from '../src/colorize.js';
+import {
+    drawGrid, drawHexes, gradientTable, HexDrawBuffers, normalizeGrid, paintGrid, type NormalizeOptions
+} from '../src/colorize.js';
 import type {Grid} from '../src/grid.js';
+import {hexAt} from '../src/hex.js';
+import type {HexGrid} from '../src/hexgrid.js';
 import {sharedDefaults} from '../src/options.js';
 
 function gridOf(values: number[], cols = values.length, cellSize = 1): Grid {
@@ -273,5 +277,105 @@ describe('drawGrid', () => {
         const grid = gridOf([], 0);
         const image = colorizeGrid(grid, {max: 10, scale: 'linear', table: grayTable(), minOpacity: 0});
         expect(() => drawGrid(canvas(2, 2), grid, image, document.createElement('canvas'))).not.toThrow();
+    });
+});
+
+describe('drawHexes', () => {
+    const SQRT3 = Math.sqrt(3);
+
+    function canvas(width: number, height: number): CanvasRenderingContext2D {
+        const c = document.createElement('canvas');
+        c.width = width;
+        c.height = height;
+        return c.getContext('2d')!;
+    }
+
+    /** A grid of hexagons of size 10 whose hexagon 0, 0 is centered at view pixel x, y; `r0` and `c0` are 0. */
+    function hexGridOf(values: number[], cols: number, x = 20, y = 20, hexSize = 10): HexGrid {
+        return {data: new Float32Array(values), cols, rows: values.length / cols, r0: 0, c0: 0, x, y, hexSize};
+    }
+
+    function pixel(ctx: CanvasRenderingContext2D, x: number, y: number): number[] {
+        return Array.from(ctx.getImageData(x, y, 1, 1).data);
+    }
+
+    it('fills each hexagon with the color and opacity of its value, like paintGrid', () => {
+        const table = gradientTable({0: 'rgb(0, 0, 255)', 1: 'rgb(255, 0, 0)'});
+        const values = [1, 0.5, 0, 0.2];
+        const ctx = canvas(80, 60);
+        drawHexes(ctx, hexGridOf(values, 2), table);
+
+        // the centers of the hexagons: row 1 is half a hexagon to the right
+        const w = 10 * SQRT3;
+        const centers = [[20, 20], [20 + w, 20], [20 + w / 2, 35], [20 + 1.5 * w, 35]];
+        const painted = paintGrid(hexGridOf(values, 4), table);
+        for (let i = 0; i < 4; i++) {
+            const [x, y] = centers[i];
+            const got = pixel(ctx, Math.floor(x), Math.floor(y));
+            const want = Array.from(painted.data.subarray(4 * i, 4 * i + 4));
+            if (want[3] === 0) {
+                expect(got[3]).toBe(0);
+                continue;
+            }
+            // the canvas stores colors premultiplied: allow rounding
+            expect(Math.abs(got[3] - want[3])).toBeLessThanOrEqual(1);
+            for (let c = 0; c < 3; c++) expect(Math.abs(got[c] - want[c])).toBeLessThanOrEqual(3);
+        }
+    });
+
+    it('draws hexagons of the right shape where the hexagon grid has them', () => {
+        // hexagon 0, 0 alone, centered at 30, 30: each pixel center well inside it is drawn, well outside it is not
+        const ctx = canvas(60, 60);
+        drawHexes(ctx, hexGridOf([1], 1, 30, 30), grayTable());
+        const data = ctx.getImageData(0, 0, 60, 60).data;
+        const hex = {q: 0, r: 0};
+        for (let y = 0; y < 60; y++) {
+            for (let x = 0; x < 60; x++) {
+                const a = data[4 * (60 * y + x) + 3];
+                // the hexagon of the pixel center, and of points 1 px away: away from the edges, they agree
+                const px = x + 0.5 - 30;
+                const py = y + 0.5 - 30;
+                const around = [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => {
+                    hexAt(px + dx, py + dy, 10, hex);
+                    return hex.q === 0 && hex.r === 0;
+                });
+                if (around.every(Boolean)) expect(a).toBe(255);
+                else if (!around.some(Boolean)) expect(a).toBe(0);
+            }
+        }
+    });
+
+    it('leaves no seams between hexagons of the same color', () => {
+        // a 3 x 3 block of the same value: the shared edges inside it are fully opaque
+        const ctx = canvas(80, 70);
+        drawHexes(ctx, hexGridOf(new Array(9).fill(1), 3), grayTable());
+        const w = 10 * SQRT3;
+        // the edge between hexagons 0, 1 and 1, 1 of row 1 (x = 20 + w), and the corner below it
+        for (let y = 31; y <= 39; y++) expect(pixel(ctx, Math.floor(20 + w), y)[3]).toBe(255);
+    });
+
+    it('draws only within the view and reuses its buffers', () => {
+        const buffers = new HexDrawBuffers();
+        const ctx = canvas(30, 30);
+        // a grid larger than the canvas, starting left of and above it
+        drawHexes(ctx, hexGridOf(new Array(64).fill(0.5), 8, -5, -5), grayTable(), buffers);
+        const order = buffers.order;
+        expect(order.length).toBe(64);
+        expect(pixel(ctx, 15, 15)[3]).toBe(128);
+        drawHexes(ctx, hexGridOf([1, 1], 2), grayTable(), buffers);
+        expect(buffers.order).toBe(order);
+    });
+
+    it('draws nothing for an empty grid or values of 0', () => {
+        const ctx = canvas(20, 20);
+        expect(() => drawHexes(ctx, hexGridOf([], 0), grayTable())).not.toThrow();
+        drawHexes(ctx, hexGridOf([0, 0, NaN, -1], 2, 5, 5), grayTable());
+        expect(Array.from(ctx.getImageData(0, 0, 20, 20).data).every(v => v === 0)).toBe(true);
+    });
+
+    it('skips colors that are transparent in the gradient', () => {
+        const ctx = canvas(40, 40);
+        drawHexes(ctx, hexGridOf([1], 1), grayTable(0));
+        expect(pixel(ctx, 20, 20)[3]).toBe(0);
     });
 });

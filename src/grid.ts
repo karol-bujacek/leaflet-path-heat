@@ -49,12 +49,16 @@ export interface GridOptions {
     pixelRatio?: number;
 }
 
-/** A density grid, row by row. */
-export interface Grid {
-    /** Summed weights of the paths that touch each cell; `cols * rows` items. */
+/** Counts (or values) of cells, row by row, in any grid: square cells or hexagons. */
+export interface Counts {
+    /** One item per cell; `cols * rows` items. */
     data: Float32Array;
     cols: number;
     rows: number;
+}
+
+/** A density grid, row by row: the summed weights of the paths that touch each cell. */
+export interface Grid extends Counts {
     /** Position of the grid's top-left corner relative to the view's top-left corner, in CSS pixels (<= 0). */
     x: number;
     y: number;

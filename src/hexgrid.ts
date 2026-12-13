@@ -8,7 +8,7 @@
 
 import {capsule, capsuleSpan, clip, clipped, span, type Capsule} from './geometry.js';
 import {
-    forEachSegment, GridBuffers, prepareBuffers, SIMPLIFY_TOLERANCE, type GridPaths, type GridView
+    forEachSegment, GridBuffers, prepareBuffers, SIMPLIFY_TOLERANCE, type Counts, type GridPaths, type GridView
 } from './grid.js';
 import {walkHexes} from './hex.js';
 
@@ -28,13 +28,10 @@ export interface HexGridOptions {
 /**
  * Counts on the hexagons that cover the view, row by row. A row holds hexagons of the same `r`; row `i` is
  * `r = r0 + i`, and item `j` of it is `q = c0 + j - floor(r / 2)`, so that the items of a row are left to right and
- * those of rows with an odd `r` are half a hexagon to the right of those above and below.
+ * those of rows with an odd `r` are half a hexagon to the right of those above and below. `data` holds the summed
+ * weights of the paths that touch each hexagon.
  */
-export interface HexGrid {
-    /** Summed weights of the paths that touch each hexagon; `cols * rows` items. */
-    data: Float32Array;
-    cols: number;
-    rows: number;
+export interface HexGrid extends Counts {
     r0: number;
     c0: number;
     /**
