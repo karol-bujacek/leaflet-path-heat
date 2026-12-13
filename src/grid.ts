@@ -5,6 +5,8 @@
  * Pure function without DOM: typed arrays and plain objects in, a `Float32Array` out, so it can run in a worker.
  */
 
+import {capsule, capsuleSpan, clip, clipped, span, type Capsule} from './geometry.js';
+
 /** Projected paths, in the layout of the path store: zoom-0 pixels as flat typed arrays. */
 export interface GridPaths {
     /** Points as x, y pairs, in pixels at zoom 0. */
@@ -61,7 +63,7 @@ export interface Grid {
 }
 
 /** Points closer than this to the previous point of a path (in device pixels) are skipped. */
-const SIMPLIFY_TOLERANCE = 0.5;
+export const SIMPLIFY_TOLERANCE = 0.5;
 
 /** Buffers kept between calls of `computeGrid`, so that redraws don't allocate. */
 export class GridBuffers {
@@ -70,6 +72,20 @@ export class GridBuffers {
     lastPath = new Uint32Array(0);
     /** The stamp of the last path; grows over calls, so that `lastPath` doesn't need clearing. */
     stamp = 0;
+}
+
+/** Makes room for `size` cells, all 0, and for the stamps of `pathCount` more paths. */
+export function prepareBuffers(buffers: GridBuffers, size: number, pathCount: number): void {
+    if (buffers.data.length < size) {
+        buffers.data = new Float32Array(size);
+        buffers.lastPath = new Uint32Array(size);
+    } else {
+        buffers.data.fill(0, 0, size);
+    }
+    if (buffers.stamp + pathCount >= 0xffffffff) {
+        buffers.lastPath.fill(0);
+        buffers.stamp = 0;
+    }
 }
 
 /**
@@ -101,17 +117,7 @@ export function computeGrid(
     const rows = Math.max(0, Math.ceil((originY + view.size.y * pixelRatio + margin) / cell) - row0);
     const size = cols * rows;
 
-    if (buffers.data.length < size) {
-        buffers.data = new Float32Array(size);
-        buffers.lastPath = new Uint32Array(size);
-    } else {
-        buffers.data.fill(0, 0, size);
-    }
-    if (buffers.stamp + paths.pathCount >= 0xffffffff) {
-        buffers.lastPath.fill(0);
-        buffers.stamp = 0;
-    }
-
+    prepareBuffers(buffers, size, paths.pathCount);
     const data = buffers.data;
     const lastPath = buffers.lastPath;
     let stamp = 0;
@@ -180,22 +186,52 @@ export function rasterize(
     paths: GridPaths, target: RasterTarget, startPath: (stamp: number, weight: number) => void, mark: Mark,
     stamps: {stamp: number}
 ): void {
-    const {cell, offsetX, offsetY, cols, rows, widthScale} = target;
+    const {cell, cols, rows} = target;
 
-    // zoom-0 pixels to grid cells; widths in cells: a fixed one, or per segment
-    const k = target.scale / cell;
-    const fixedWidth = target.width * target.pixelRatio / cell;
-    const widthFactor = target.width * target.scale / cell;
-
-    const tolerance2 = (SIMPLIFY_TOLERANCE / cell) ** 2;
-    const {coords, offsets, weights} = paths;
-
-    function segment(ax: number, ay: number, bx: number, by: number, width: number): void {
+    forEachSegment(paths, {
+        // zoom-0 pixels to grid cells; widths in cells
+        k: target.scale / cell,
+        offsetX: target.offsetX,
+        offsetY: target.offsetY,
+        tolerance: SIMPLIFY_TOLERANCE / cell,
+        width: target.width * target.pixelRatio / cell,
+        widthFactor: target.width * target.scale / cell,
+        widthScale: target.widthScale
+    }, startPath, stamps, (ax, ay, bx, by, width) => {
         // each point of a cell is within sqrt(2) / 2 of its center, so from a width of sqrt(2) cells on, the capsule
         // has all cells of the center line
         if (width < Math.SQRT2) walk(ax, ay, bx, by, cols, rows, mark);
-        if (width >= 1) capsule(ax, ay, bx, by, width / 2, cols, rows, mark);
-    }
+        if (width >= 1) capsuleCells(ax, ay, bx, by, width / 2, cols, rows, mark);
+    });
+}
+
+/** How `forEachSegment` maps zoom-0 pixels and widths to the units of a grid. */
+export interface SegmentUnits {
+    /** Zoom-0 pixels times `k`, plus the offset, are grid units. */
+    k: number;
+    offsetX: number;
+    offsetY: number;
+    /** Points closer than this to the previous point of a path (in grid units) are skipped. */
+    tolerance: number;
+    /** The width of a path in grid units, when there is no `widthScale`. */
+    width: number;
+    /** With `widthScale`: the width of the segment that starts at point `j` is `widthFactor * widthScale[j]`. */
+    widthFactor: number;
+    widthScale?: ArrayLike<number>;
+}
+
+/**
+ * Calls `segment` for each segment of each path to draw, in grid units, with its width. Skips paths of fewer than two
+ * points and paths of weight 0, and points too close to the previous one (but not the last point of a path).
+ * `startPath` is called before each path that is drawn, with a stamp unique to that path.
+ */
+export function forEachSegment(
+    paths: GridPaths, units: SegmentUnits, startPath: (stamp: number, weight: number) => void,
+    stamps: {stamp: number}, segment: (ax: number, ay: number, bx: number, by: number, width: number) => void
+): void {
+    const {k, offsetX, offsetY, width, widthFactor, widthScale} = units;
+    const tolerance2 = units.tolerance ** 2;
+    const {coords, offsets, weights} = paths;
 
     for (let i = 0; i < paths.pathCount; i++) {
         const start = offsets[i];
@@ -214,43 +250,12 @@ export function rasterize(
             // skip points close to the previous one, but keep the last one
             if (j < end - 1 && (qx - px) ** 2 + (qy - py) ** 2 < tolerance2) continue;
 
-            segment(px, py, qx, qy, widthScale ? widthFactor * widthScale[prev] : fixedWidth);
+            segment(px, py, qx, qy, widthScale ? widthFactor * widthScale[prev] : width);
             prev = j;
             px = qx;
             py = qy;
         }
     }
-}
-
-// the result of clip: the parameters of the clipped part
-let clipT0 = 0;
-let clipT1 = 1;
-
-/** Narrows clipT0..clipT1 to where p * t <= q; returns false if nothing is left. */
-function clipEdge(p: number, q: number): boolean {
-    if (p === 0) return q >= 0;
-    const t = q / p;
-    if (p < 0) {
-        if (t > clipT1) return false;
-        if (t > clipT0) clipT0 = t;
-    } else {
-        if (t < clipT0) return false;
-        if (t < clipT1) clipT1 = t;
-    }
-    return true;
-}
-
-/**
- * Clips the segment from a to b to the rectangle [minX, maxX] x [minY, maxY] (Liang–Barsky). Returns false if nothing
- * is left; otherwise the clipped part is from clipT0 to clipT1 along the segment.
- */
-function clip(
-    ax: number, ay: number, bx: number, by: number, minX: number, minY: number, maxX: number, maxY: number
-): boolean {
-    clipT0 = 0;
-    clipT1 = 1;
-    return clipEdge(ax - bx, ax - minX) && clipEdge(bx - ax, maxX - ax) &&
-        clipEdge(ay - by, ay - minY) && clipEdge(by - ay, maxY - ay);
 }
 
 /**
@@ -262,10 +267,10 @@ function walk(ax: number, ay: number, bx: number, by: number, cols: number, rows
 
     const dx = bx - ax;
     const dy = by - ay;
-    const x0 = ax + clipT0 * dx;
-    const y0 = ay + clipT0 * dy;
-    const x1 = ax + clipT1 * dx;
-    const y1 = ay + clipT1 * dy;
+    const x0 = ax + clipped.t0 * dx;
+    const y0 = ay + clipped.t0 * dy;
+    const x1 = ax + clipped.t1 * dx;
+    const y1 = ay + clipped.t1 * dy;
 
     let col = Math.floor(x0);
     let row = Math.floor(y0);
@@ -304,29 +309,10 @@ function walk(ax: number, ay: number, bx: number, by: number, cols: number, rows
     }
 }
 
-// the interval of a capsule on a row's center line, built by disc and edge
-let left = Infinity;
-let right = -Infinity;
-
-/** Widens the interval by the disc of radius sqrt(r2) around (x, y), on the line at height cy. */
-function disc(x: number, y: number, cy: number, r2: number): void {
-    const h2 = r2 - (cy - y) ** 2;
-    if (h2 < 0) return;
-    const h = Math.sqrt(h2);
-    if (x - h < left) left = x - h;
-    if (x + h > right) right = x + h;
-}
-
-/** Widens the interval by the point where the edge from p to q crosses the line at height cy, if it does. */
-function edge(px: number, py: number, qx: number, qy: number, cy: number): void {
-    if ((py - cy) * (qy - cy) > 0 || py === qy) return;
-    const x = px + (cy - py) * (qx - px) / (qy - py);
-    if (x < left) left = x;
-    if (x > right) right = x;
-}
+const cellCapsule: Capsule = {x0: 0, y0: 0, x1: 0, y1: 0, nx: 0, ny: 0, r2: 0};
 
 /** Marks each cell whose center is within `r` of the segment from a to b (in cells), within the grid. */
-function capsule(
+function capsuleCells(
     ax: number, ay: number, bx: number, by: number, r: number, cols: number, rows: number, mark: Mark
 ): void {
     // the part of the center line farther than r from the grid adds no cells
@@ -334,38 +320,17 @@ function capsule(
 
     const dx = bx - ax;
     const dy = by - ay;
-    const x0 = ax + clipT0 * dx;
-    const y0 = ay + clipT0 * dy;
-    const x1 = ax + clipT1 * dx;
-    const y1 = ay + clipT1 * dy;
+    const c = capsule(
+        ax + clipped.t0 * dx, ay + clipped.t0 * dy, ax + clipped.t1 * dx, ay + clipped.t1 * dy, r, cellCapsule
+    );
 
-    // the rectangle around the center line: corners a + n, b + n, b - n, a - n, with n normal to it, |n| = r
-    const length = Math.hypot(x1 - x0, y1 - y0);
-    const nx = length ? -(y1 - y0) / length * r : 0;
-    const ny = length ? (x1 - x0) / length * r : 0;
-    const r2 = r * r;
-
-    const firstRow = Math.max(0, Math.ceil(Math.min(y0, y1) - r - 0.5));
-    const lastRow = Math.min(rows - 1, Math.floor(Math.max(y0, y1) + r - 0.5));
+    const firstRow = Math.max(0, Math.ceil(Math.min(c.y0, c.y1) - r - 0.5));
+    const lastRow = Math.min(rows - 1, Math.floor(Math.max(c.y0, c.y1) + r - 0.5));
 
     for (let row = firstRow; row <= lastRow; row++) {
-        const cy = row + 0.5;
-
-        // the capsule is convex, so its intersection with the row's center line is one interval: the union of the
-        // intersections with the two end discs and the rectangle
-        left = Infinity;
-        right = -Infinity;
-        disc(x0, y0, cy, r2);
-        disc(x1, y1, cy, r2);
-        if (length) {
-            edge(x0 + nx, y0 + ny, x1 + nx, y1 + ny, cy);
-            edge(x1 + nx, y1 + ny, x1 - nx, y1 - ny, cy);
-            edge(x1 - nx, y1 - ny, x0 - nx, y0 - ny, cy);
-            edge(x0 - nx, y0 - ny, x0 + nx, y0 + ny, cy);
-        }
-
-        const firstCol = Math.max(0, Math.ceil(left - 0.5));
-        const lastCol = Math.min(cols - 1, Math.floor(right - 0.5));
+        capsuleSpan(c, row + 0.5);
+        const firstCol = Math.max(0, Math.ceil(span.left - 0.5));
+        const lastCol = Math.min(cols - 1, Math.floor(span.right - 0.5));
         for (let col = firstCol; col <= lastCol; col++) mark(col, row);
     }
 }
